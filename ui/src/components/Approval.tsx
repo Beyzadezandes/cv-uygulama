@@ -48,7 +48,7 @@ export default function Approval({
     setSubject(
       application ? `Başvuru — ${application.tailored_cv_structured.headline || 'İlan Başvurusu'}` : '',
     )
-  }, [application?.id])
+  }, [application?.id, application?.content_fingerprint, application?.updated_at])
 
   const selected = useMemo<ApplicationView | null>(() => {
     if (!application) return applications[0] ?? null
