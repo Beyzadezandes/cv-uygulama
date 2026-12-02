@@ -12,6 +12,7 @@ import type {
   AutoCollectConfig,
   AutoCollectStatus,
   BaseCV,
+  Diagnostics,
   DispatchLogView,
   DispatchPackage,
   HealthStatus,
@@ -59,7 +60,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       payload && typeof payload === 'object' && 'detail' in payload
         ? String((payload as { detail: unknown }).detail)
         : `HTTP ${response.status}`
-    throw new ApiError(detail, response.status)
+    // Hata mesajına istenen yol eklenir: panelde hangi uçtan 404 geldiği görünsün.
+    throw new ApiError(`${detail} (${response.status} · ${path})`, response.status)
   }
 
   return payload as T
@@ -181,6 +183,9 @@ export const api = {
   updateProxySettings: (payload: { rotation_strategy?: string; allow_direct?: boolean }) =>
     request<ProxyOverview>('/proxy/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
   outbox: () => request<{ items: { name: string; path: string; size: number }[]; email_mode: string }>('/outbox'),
+
+  // --- Teşhis ------------------------------------------------------------ //
+  diagnostics: () => request<Diagnostics>('/diagnostics'),
 
   // --- Otomasyon: ilan seçimi ------------------------------------------- //
   selectJobs: (payload: SelectionRequest = {}) =>

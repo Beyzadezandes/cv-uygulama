@@ -215,3 +215,30 @@ def test_analysis_never_claims_skills_absent_from_base_cv(client):
                 "Linux",
                 "Windows",
             }, f"{skill} Ana CV'de yok ama eşleşme olarak raporlanmış"
+
+
+# --------------------------------------------------------------------------- #
+# Panel bağlantı teşhisi
+# --------------------------------------------------------------------------- #
+def test_diagnostics_endpoint_reports_origin_and_requests(client):
+    response = client.get("/diagnostics")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["build_id"]
+    assert payload["origin"]
+    assert payload["api_base"] == ""
+    assert payload["request_count"] >= 1
+    assert isinstance(payload["recent_requests"], list)
+
+
+def test_panel_document_is_not_cached(client):
+    """Tarayıcı bayat panel sürümü göstermesin (eski JS → 404'li API çağrıları)."""
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "no-store" in response.headers.get("cache-control", "")
+    assert response.headers.get("x-jobmatch-build")
+
+
+def test_panel_supports_head_request(client):
+    response = client.head("/")
+    assert response.status_code == 200
