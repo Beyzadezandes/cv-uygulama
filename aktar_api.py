@@ -23,8 +23,18 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from api.dependencies import get_settings, get_storage
-from api.routers import analysis, approval, base_cv, jobs, legacy, logs, system, tailoring
+from api.dependencies import get_collector, get_settings, get_storage
+from api.routers import (
+    analysis,
+    approval,
+    automation,
+    base_cv,
+    jobs,
+    legacy,
+    logs,
+    system,
+    tailoring,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 UI_DIST = BASE_DIR / "ui" / "dist"
@@ -50,9 +60,18 @@ def create_app() -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        # Veritabanını hazırlar ve (varsa) demo veriyi yükler.
+        # Veritabanını hazırlar, (varsa) demo veriyi yükler ve otomatik ilan
+        # toplayıcıyı etkinse başlatır.
         get_storage()
-        yield
+        collector = get_collector()
+        try:
+            collector.start()
+        except Exception:  # pragma: no cover - zamanlayıcı hatası uygulamayı durdurmasın
+            pass
+        try:
+            yield
+        finally:
+            collector.stop()
 
     app = FastAPI(
         title="JobMatch & ATS Otomasyon API",
@@ -63,6 +82,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
         openapi_tags=[
             {"name": "jobs", "description": "İlan akışı: çekim, listeleme, detay"},
+            {"name": "automation", "description": "Otomatik ilan toplama ve CV'ye uygunluğa göre seçim"},
             {"name": "analysis", "description": "CrowdAI eşleştirme analizi"},
             {"name": "tailoring", "description": "İlana özel ATS CV ve kapak yazısı"},
             {"name": "approval", "description": "Onay ve aktarım (e-posta / ATS / manuel portal)"},
@@ -88,6 +108,7 @@ def create_app() -> FastAPI:
     app.include_router(logs.router)
     app.include_router(base_cv.router)
     app.include_router(system.router)
+    app.include_router(automation.router)
     app.include_router(legacy.router)
 
     @app.get("/api", include_in_schema=False)

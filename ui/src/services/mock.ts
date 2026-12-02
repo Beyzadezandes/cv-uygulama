@@ -6,10 +6,13 @@
  */
 import type {
   ApplicationView,
+  AutoCollectStatus,
   BaseCV,
   DispatchLogView,
   JobPostingView,
+  JobSelection,
   ProxyOverview,
+  ScrapeRunView,
   SourceInfo,
   TailoredApplication,
 } from '../types'
@@ -124,6 +127,17 @@ const MOCK_JOBS: JobPostingView[] = [
     },
     application_id: 'app_mock_1',
     approval_status: 'pending',
+    selection: {
+      verdict: 'selected',
+      match_score: 82,
+      rank: 1,
+      reasons: [
+        'Backend yığınında güçlü eşleşme: Python, FastAPI, PostgreSQL.',
+        'Ana CV’de doğrulanamayan Redis deneyimi raporlanmadı.',
+      ],
+      provider: 'mock',
+      created_at: new Date().toISOString(),
+    },
     apply: {
       apply_url: 'https://www.kariyer.net/ilan/demo-kariyer-1001',
       canonical_url: 'https://www.kariyer.net/ilan/demo-kariyer-1001',
@@ -163,6 +177,14 @@ const MOCK_JOBS: JobPostingView[] = [
     },
     application_id: null,
     approval_status: null,
+    selection: {
+      verdict: 'review',
+      match_score: 74,
+      rank: 2,
+      reasons: ['React/TypeScript örtüşüyor; test ve süreç yönetimi boşluğu var.'],
+      provider: 'mock',
+      created_at: new Date().toISOString(),
+    },
     apply: {
       apply_url: 'https://esube.iskur.gov.tr/isara/demo-iskur-2002',
       canonical_url: 'https://esube.iskur.gov.tr/isara/demo-iskur-2002',
@@ -397,3 +419,101 @@ export const MOCK_LOGS: DispatchLogView[] = [
 ]
 
 export const MOCK_JOBS_LIST = MOCK_JOBS
+
+export const MOCK_SELECTIONS: JobSelection[] = [
+  {
+    id: 'sel_mock_1',
+    job_id: 'job_mock_1',
+    verdict: 'selected',
+    match_score: 82,
+    rank: 1,
+    reasons: [
+      'Backend yığınında güçlü eşleşme: Python, FastAPI, PostgreSQL, Docker.',
+      'Ana CV’de doğrulanamayan Redis deneyimi raporlanmadı.',
+    ],
+    matched_skills: ['Python', 'FastAPI', 'PostgreSQL', 'Docker'],
+    gap_skills: ['Redis', 'Kubernetes'],
+    provider: 'mock',
+    model: 'mock-model',
+    created_at: new Date().toISOString(),
+    job_title: 'Backend Geliştirici (Python)',
+    job_company: 'Nova Teknoloji A.Ş.',
+    job_source: 'kariyer.net',
+    apply_url: 'https://www.kariyer.net/ilan/demo-kariyer-1001',
+  },
+  {
+    id: 'sel_mock_2',
+    job_id: 'job_mock_2',
+    verdict: 'review',
+    match_score: 74,
+    rank: 2,
+    reasons: ['React/TypeScript örtüşüyor; test ve süreç yönetimi boşluğu var.'],
+    matched_skills: ['React', 'TypeScript', 'Python'],
+    gap_skills: ['Agile / Scrum'],
+    provider: 'mock',
+    model: 'mock-model',
+    created_at: new Date().toISOString(),
+    job_title: 'Full Stack Yazılım Geliştirici',
+    job_company: 'Ege Teknoloji',
+    job_source: 'iskur',
+    apply_url: 'https://esube.iskur.gov.tr/isara/demo-iskur-2002',
+  },
+  {
+    id: 'sel_mock_3',
+    job_id: 'job_mock_3',
+    verdict: 'rejected',
+    match_score: 12,
+    rank: 3,
+    reasons: ['İlan ile Ana CV arasında doğrulanabilir ortak yetkinlik yok.'],
+    matched_skills: [],
+    gap_skills: ['Catia', 'SolidWorks'],
+    provider: 'mock',
+    model: 'mock-model',
+    created_at: new Date().toISOString(),
+    job_title: 'Makine Tasarım Mühendisi',
+    job_company: 'Anadolu Makine A.Ş.',
+    job_source: 'kariyer.net',
+    apply_url: 'https://www.kariyer.net/ilan/demo-kariyer-3003',
+  },
+]
+
+export const MOCK_SCRAPE_RUNS: ScrapeRunView[] = [
+  {
+    id: 'run_mock_1',
+    started_at: new Date().toISOString(),
+    finished_at: new Date().toISOString(),
+    mode: 'seed',
+    sources: ['kariyer.net', 'iskur'],
+    query: 'python backend',
+    location: '',
+    requested: 20,
+    fetched: 0,
+    inserted: 0,
+    duplicates: 0,
+    errors: ['Canlı çekim kapalı (SCRAPER_LIVE_ENABLED=false); yalnızca kayıtlı ilanlar işlendi.'],
+    status: 'partial',
+    trigger: 'manual',
+    analyzed: 3,
+    selected: 1,
+  },
+]
+
+export const MOCK_AUTO_COLLECT: AutoCollectStatus = {
+  config: {
+    enabled: false,
+    interval_minutes: 30,
+    sources: ['kariyer.net', 'iskur'],
+    query: 'python backend',
+    limit: 20,
+    live: false,
+    analyze: true,
+    select: true,
+    provider: 'auto',
+    min_score: 60,
+    review_score: 40,
+  },
+  running: false,
+  last_run: MOCK_SCRAPE_RUNS[0],
+  next_run_at: '',
+  runs: MOCK_SCRAPE_RUNS,
+}

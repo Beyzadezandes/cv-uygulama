@@ -325,11 +325,109 @@ class ScrapeRun(BaseModel):
     status: RunStatus = "ok"
 
 
+# --------------------------------------------------------------------------- #
+# 6) job_selections — CV'ye uygunluk seçimi (yapay zekâ destekli)
+# --------------------------------------------------------------------------- #
+SelectionVerdict = Literal["selected", "review", "rejected"]
+RunTrigger = Literal["manual", "auto", "selection"]
+
+
+class JobSelection(BaseModel):
+    """Bir ilanın CV'ye uygunluğu hakkındaki seçim kararı."""
+
+    id: str = Field(default_factory=lambda: new_id("sel_"))
+    job_id: str
+    verdict: SelectionVerdict
+    match_score: int = Field(ge=0, le=100)
+    rank: int = 0
+    reasons: List[str] = Field(default_factory=list)
+    matched_skills: List[str] = Field(default_factory=list)
+    gap_skills: List[str] = Field(default_factory=list)
+    provider: str = "local"
+    model: str = ""
+    created_at: str = Field(default_factory=utc_now)
+    job_title: str = ""
+    job_company: str = ""
+    job_source: str = ""
+    apply_url: str = ""
+
+
+class SelectionRequest(BaseModel):
+    """Hangi ilanların seçileceğini ve eşikleri belirleyen istek."""
+
+    job_ids: List[str] = Field(default_factory=list)
+    all: bool = True
+    limit: int = Field(default=50, ge=1, le=200)
+    provider: ProviderChoice = "auto"
+    min_score: int = Field(default=60, ge=0, le=100, description="Bu puanın üzeri 'selected'")
+    review_score: int = Field(default=40, ge=0, le=100, description="Bu puanın üzeri 'review'")
+    apply: bool = Field(default=True, description="Reddedilen ilanlar 'skipped' olarak işaretlensin mi?")
+    only_unspecified: bool = Field(default=False, description="Yalnızca henüz seçilmemiş ilanlar")
+
+
+class SelectionResponse(BaseModel):
+    selections: List[JobSelection] = Field(default_factory=list)
+    selected_count: int = 0
+    review_count: int = 0
+    rejected_count: int = 0
+    provider: str = "local"
+    model: str = ""
+
+
+class ScrapeRunView(ScrapeRun):
+    """Zamanlanmış çekim çalışmalarının geçmişi."""
+
+    trigger: RunTrigger = "manual"
+    analyzed: int = 0
+    selected: int = 0
+
+
+class AutoCollectConfig(BaseModel):
+    """Otomatik ilan toplama ayarları."""
+
+    enabled: bool = False
+    interval_minutes: int = Field(default=30, ge=1, le=1440)
+    sources: List[str] = Field(default_factory=list)
+    query: str = ""
+    limit: int = Field(default=20, ge=1, le=200)
+    live: bool = False
+    analyze: bool = True
+    select: bool = True
+    provider: ProviderChoice = "auto"
+    min_score: int = Field(default=60, ge=0, le=100)
+    review_score: int = Field(default=40, ge=0, le=100)
+
+    @field_validator("sources")
+    @classmethod
+    def _normalize_sources(cls, value: List[str]) -> List[str]:
+        return [item.strip().lower() for item in value if item.strip()]
+
+
+class AutoCollectStatus(BaseModel):
+    config: AutoCollectConfig = Field(default_factory=AutoCollectConfig)
+    running: bool = False
+    last_run: Optional[ScrapeRunView] = None
+    next_run_at: str = ""
+    runs: List[ScrapeRunView] = Field(default_factory=list)
+
+
+class SelectionSummary(BaseModel):
+    """İlanın CV'ye uygunluğa göre seçim kararı (özet)."""
+
+    verdict: SelectionVerdict = "review"
+    match_score: int = 0
+    rank: int = 0
+    reasons: List[str] = Field(default_factory=list)
+    provider: str = "local"
+    created_at: str = ""
+
+
 class JobPostingView(JobPosting):
     analysis: Optional[AnalysisSummary] = None
     application_id: Optional[str] = None
     approval_status: Optional[ApprovalStatus] = None
     apply: Optional[ApplyLink] = None
+    selection: Optional[SelectionSummary] = None
 
 
 class JobDetail(BaseModel):

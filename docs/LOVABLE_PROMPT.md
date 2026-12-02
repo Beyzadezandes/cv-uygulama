@@ -8,12 +8,13 @@ FastAPI'ye bağlamak için `ui/src/services/api.ts` içindeki servis katmanını
 
 ## 1) Arayüz promptu
 
-> "Bana 'JobMatch & ATS Automation Control Panel' adında modern, koyu/açık temaya uyumlu, hızlı ve sade bir web arayüzü oluştur. Sol menüde: **1) İlan Akışı ve Analiz**, **2) Referans Ana CV**, **3) Dinamik CV & Kapak Yazısı Stüdyosu**, **4) Onay ve Aktarım (E-Posta / ATS)** ve **5) Proxy & Scraper Ayarları** sekmeleri bulunsun.
-> - **İlan Akışı** ekranında kaynak filtresi (Kariyer.net, LinkedIn, İŞKUR, Kariyer Kapısı, İşin Olsun), minimum eşleşme skoru filtresi, 'Yeni İlanları Çek ve CrowdAI ile Analiz Et' butonu ve ilan kartları/tablosu yer alsın. Her ilanda CrowdAI uyum puanı (0-100), eşleşen yetkinlikler, eksik/farklı gereksinimler ve 'İçerik Üret' aksiyonu olsun.
+> "Bana 'JobMatch & ATS Automation Control Panel' adında modern, koyu/açık temaya uyumlu, hızlı ve sade bir web arayüzü oluştur. Sol menüde: **1) İlan Akışı ve Analiz**, **2) Referans Ana CV**, **3) Dinamik CV & Kapak Yazısı Stüdyosu**, **4) Onay ve Aktarım (E-Posta / ATS)**, **5) Proxy & Scraper Ayarları** ve **6) Otomatik Toplama & AI Seçim** sekmeleri bulunsun.
+> - **İlan Akışı** ekranında kaynak filtresi (Kariyer.net, LinkedIn, İŞKUR, Kariyer Kapısı, İşin Olsun), minimum eşleşme skoru filtresi, 'Yeni İlanları Çek ve CrowdAI ile Analiz Et' butonu ve ilan kartları/tablosu yer alsın. Her ilanda CrowdAI uyum puanı (0-100), eşleşen yetkinlikler, eksik/farklı gereksinimler, AI seçim rozeti (Seçildi / İncelemeye Alındı / Reddedildi) ve 'İçerik Üret' aksiyonu olsun.
 > - **Referans Ana CV** ekranında değişmez temel özgeçmiş görüntülenebilsin ve güncellenebilsin (sistemde 'Referans Ana CV' olarak işaretli olsun).
 > - **Dinamik CV & Kapak Yazısı Stüdyosu** ekranında sol tarafta Referans Ana CV ve İlan Detayı/CrowdAI Analizi, sağ tarafta ise Ana CV temelinde üretilmiş ATS uyumlu CV metni ve Kapak Yazısı düzenlenebilir editörler halinde yer alsın; ayrıca hangi bilginin Ana CV'den geldiğini gösteren doğrulama notları bulunsun.
 > - **Onay ve Aktarım** ekranında 'İçeriği Doğruladım ve Onaylıyorum' kutucuğu olmadan gönderim yapılmasın; onay sonrası **E-Posta Gönder** (alıcı e-posta, konu, gövde/ek önizleme) ve **ATS / Başvuru Sistemine Aktar** (ATS hedefi/webhook veya başvuru bağlantısı ve aktarım logu) aksiyonları çalışsın.
 > - **Proxy & Scraper Ayarları** ekranında proxy havuzu durumu, istek hızı/aralık ayarları, son çalıştırma logları ve hata kayıtları görülebilsin.
+> - **Otomatik Toplama & AI Seçim** ekranında zamanlayıcı açık/kapalı, periyot, kaynak, sorgu ve limit ayarları; canlı çekim, analiz ve seçim anahtarları; `min_score` / `review_score` eşikleri; elle 'Şimdi Çalıştır' ve 'Seçimi Çalıştır' butonları; seçim kararları listesi (Seçildi / İnceleme / Reddedildi) ve çalışma geçmişi tablosu görünsün.
 > Tüm bileşenleri temiz TypeScript tipleri, mock veri desteği ve FastAPI/CrowdAI backend API entegrasyonuna hazır servis katmanıyla inşa et."
 
 ---
@@ -84,8 +85,49 @@ MUTLAK KURALLAR:
 | `GET` | `/jobs` | `?source=&status=&min_score=&q=&limit=` → `JobPostingView[]` |
 | `GET` | `/jobs/{id}` | `{job, analysis, application}` |
 | `POST` | `/analyze` | `{job_ids, all_new, provider}` → `{analyses, skipped}` |
+| `POST` | `/select-jobs` | `{job_ids, all, limit, provider, min_score, review_score, apply, only_unspecified}` → `{selections, selected_count, review_count, rejected_count, provider, model}` |
+| `GET` | `/selections` | `?verdict=&limit=` → `JobSelection[]` |
+| `GET` | `/selections/{job_id}` | Tek ilanın seçim kararı |
+| `GET` | `/auto-collect` | `{config, running, last_run, next_run_at, runs}` |
+| `PUT` | `/auto-collect` | `{enabled, interval_minutes, sources, query, limit, live, analyze, select, provider, min_score, review_score}` |
+| `POST` | `/auto-collect/run` | Toplama + analiz + seçim döngüsünü hemen çalıştırır → `ScrapeRunView` |
+| `GET` | `/auto-collect/runs` | `?limit=` → çalışma geçmişi |
 | `POST` | `/tailor` | `{job_id, provider, regenerate}` → `TailoredApplication` |
 | `PATCH` | `/applications/{id}` | `{tailored_cv_text, cover_letter}` → onay sıfırlanır |
 | `POST` | `/approve-dispatch` | `{application_id, decision, approval_confirmed, content_fingerprint, dispatch, channel, recipient_or_endpoint, subject, body}` |
 | `GET` | `/logs` | `?application_id=&channel=&delivery_status=` → aktarım logları |
 | `GET` | `/proxy` | Proxy havuzu + scraper ayarları |
+
+---
+
+## 5) CV'ye uygunluğa göre ilan seçim promptu (`selection.py`)
+
+```text
+Sen kıdemli bir teknik işe alım danışmanısın ve başvuru stratejisti sensin.
+Sana verilen REFERANS ANA CV ile bir dizi İŞ İLANI verilir. Adayın profiliyle en iyi eşleşen ilanları seç.
+
+Kurallar:
+- Yalnızca verilen metinlerdeki bilgilere dayan. Yeni yetkinlik, deneyim veya eğitim uydurma.
+- Yalnızca sana verilen ilan kimlikleri (job_id) hakkında karar ver; listede olmayan kimlik üretme.
+- REFERANS ANA CV'de olmayan bir yetkinliği gerekçede "adayın deneyimi" gibi sunma.
+- Aynı ilanı iki kez değerlendirme.
+- Karar verirken ilanın gerçek gereksinimleri ile adayın gerçek deneyimini karşılaştır.
+
+Çıktıyı yalnızca geçerli bir JSON nesnesi olarak döndür:
+{
+  "selections": [
+    {
+      "job_id": "...",
+      "verdict": "selected | review | rejected",
+      "reason": "<tek cümlelik, somut gerekçe>",
+      "matched_skills": ["..."],
+      "gap_skills": ["..."]
+    }
+  ]
+}
+```
+
+Sunucu tarafı doğrulama katmanı (istemciye güvenilmez): model yalnızca sunulan `job_id`
+kümesi hakkında karar verebilir; `selected` kararı yerel analiz puanı `min_score` altındaysa
+düşürülür; modelin yetenlik listeleri ve gerekçesi Ana CV'ye karşı doğrulanır. CrowdAI
+yapılandırılmamışsa deterministik yerel motor (`deterministic-v1`) devreye girer.

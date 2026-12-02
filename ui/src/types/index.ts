@@ -153,6 +153,7 @@ export interface JobPostingView extends JobPosting {
   application_id: string | null
   approval_status: ApprovalStatus | null
   apply: ApplyLink | null
+  selection: SelectionSummary | null
 }
 
 export interface JobDetail {
@@ -388,4 +389,85 @@ export interface DispatchPackage {
   instructions: string
   sections: { label: string; key: string; content: string }[]
   files: { name: string; content: string; mime: string }[]
+}
+
+// --- Otomasyon: CV'ye uygunluğa göre ilan seçimi -------------------------- //
+
+export type SelectionVerdict = 'selected' | 'review' | 'rejected'
+
+export type RunTrigger = 'manual' | 'auto' | 'selection'
+
+export interface JobSelection {
+  id: string
+  job_id: string
+  verdict: SelectionVerdict
+  match_score: number
+  rank: number
+  reasons: string[]
+  matched_skills: string[]
+  gap_skills: string[]
+  provider: string
+  model: string
+  created_at: string
+  job_title: string
+  job_company: string
+  job_source: string
+  apply_url: string
+}
+
+export interface SelectionSummary {
+  verdict: SelectionVerdict
+  match_score: number
+  rank: number
+  reasons: string[]
+  provider: string
+  created_at: string
+}
+
+export interface SelectionRequest {
+  job_ids?: string[]
+  all?: boolean
+  limit?: number
+  provider?: ProviderChoice
+  min_score?: number
+  review_score?: number
+  apply?: boolean
+  only_unspecified?: boolean
+}
+
+export interface SelectionResponse {
+  selections: JobSelection[]
+  selected_count: number
+  review_count: number
+  rejected_count: number
+  provider: string
+  model: string
+}
+
+export interface ScrapeRunView extends ScrapeRun {
+  trigger: RunTrigger
+  analyzed: number
+  selected: number
+}
+
+export interface AutoCollectConfig {
+  enabled: boolean
+  interval_minutes: number
+  sources: string[]
+  query: string
+  limit: number
+  live: boolean
+  analyze: boolean
+  select: boolean
+  provider: ProviderChoice
+  min_score: number
+  review_score: number
+}
+
+export interface AutoCollectStatus {
+  config: AutoCollectConfig
+  running: boolean
+  last_run: ScrapeRunView | null
+  next_run_at: string
+  runs: ScrapeRunView[]
 }

@@ -9,14 +9,20 @@ import type {
   AnalyzeResponse,
   ApplicationView,
   ApproveDispatchResponse,
+  AutoCollectConfig,
+  AutoCollectStatus,
   BaseCV,
   DispatchLogView,
   DispatchPackage,
   HealthStatus,
   JobDetail,
   JobPostingView,
+  JobSelection,
   ProxyOverview,
   ScrapeResponse,
+  ScrapeRunView,
+  SelectionRequest,
+  SelectionResponse,
   SourceInfo,
   TailoredApplication,
 } from '../types'
@@ -175,4 +181,18 @@ export const api = {
   updateProxySettings: (payload: { rotation_strategy?: string; allow_direct?: boolean }) =>
     request<ProxyOverview>('/proxy/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
   outbox: () => request<{ items: { name: string; path: string; size: number }[]; email_mode: string }>('/outbox'),
+
+  // --- Otomasyon: ilan seçimi ------------------------------------------- //
+  selectJobs: (payload: SelectionRequest = {}) =>
+    request<SelectionResponse>('/select-jobs', { method: 'POST', body: JSON.stringify(payload) }),
+  listSelections: (params: { verdict?: string; limit?: number } = {}) =>
+    request<JobSelection[]>(`/selections${query(params)}`),
+  getSelection: (jobId: string) => request<JobSelection>(`/selections/${jobId}`),
+
+  // --- Otomasyon: otomatik toplama --------------------------------------- //
+  autoCollect: () => request<AutoCollectStatus>('/auto-collect'),
+  updateAutoCollect: (payload: AutoCollectConfig) =>
+    request<AutoCollectStatus>('/auto-collect', { method: 'PUT', body: JSON.stringify(payload) }),
+  runAutoCollect: () => request<ScrapeRunView>('/auto-collect/run', { method: 'POST' }),
+  autoCollectRuns: (limit = 50) => request<ScrapeRunView[]>(`/auto-collect/runs${query({ limit })}`),
 }

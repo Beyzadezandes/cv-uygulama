@@ -14,6 +14,12 @@ gerçekleştiren uçtan uca otomasyon mimarisi.
                    └───────────────┘            ▲
                                              │
                               Referans Ana CV (değişmez referans)
+
+   ┌───────────────┐   ┌────────────────────────────────────────────────────────┐
+   │ collector.py  │──▶│ selection.py  (selected / review / rejected)          │
+   │ periyodik     │   │ CrowdAI gerekçesi + yerel eşik/yetenlik doğrulaması    │
+   │ zamanlayıcı   │   └────────────────────────────────────────────────────────┘
+   └───────────────┘
 ```
 
 ## Kurulum
@@ -55,6 +61,8 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 | `base_cv` | `id, full_name, contact_info, summary, education, experience, projects, skills, certifications, languages, updated_at` |
 | `job_postings` | `id, source, external_id, title, company, location, employment_type, description, apply_url, content_hash, status, created_at` |
 | `job_analyses` | `id, job_id, match_score, matched_skills, gap_skills, fit_summary, recommended_action, created_at` |
+| `job_selections` | `id, job_id, verdict, match_score, rank, reasons, matched_skills, gap_skills, provider, model, created_at` |
+| `scrape_runs` | `id, started_at, finished_at, mode, sources, query, requested, fetched, inserted, duplicates, errors, status, trigger, analyzed, selected` |
 | `tailored_applications` | `id, job_id, tailored_cv_text, tailored_cv_structured, cover_letter, grounding_audit, approval_status, approved_at` |
 | `dispatch_logs` | `id, application_id, channel, recipient_or_endpoint, delivery_status, response_payload, dispatched_at` |
 
@@ -62,6 +70,7 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 `recommended_action`: `strong_apply | tailor_and_review | skip`
 `approval_status`: `pending | approved | rejected`
 `channel`: `email | ats_api | manual_portal` · `delivery_status`: `queued | sent | failed`
+`verdict`: `selected | review | rejected` · `trigger`: `manual | auto | selection`
 
 ## API uçları
 
@@ -69,6 +78,10 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 |---|---|
 | `POST /scrape` | Kaynaklardan ilan çeker, `content_hash` ile tekilleştirir, isteğe bağlı analiz yapar |
 | `POST /analyze` | Ana CV'ye göre `match_score` / `gap_skills` / `recommended_action` üretir |
+| `POST /select-jobs` | Toplanan ilanları Ana CV'ye uygunluğa göre `selected / review / rejected` olarak seçer |
+| `GET /selections` · `GET /selections/{job_id}` | Seçim kararları listesi / tek ilan kararı |
+| `GET /auto-collect` · `PUT /auto-collect` | Otomatik toplama durumu ve kalıcı ayarlar (zamanlayıcıyı başlatır/durdurur) |
+| `POST /auto-collect/run` · `GET /auto-collect/runs` | Toplama + analiz + seçim döngüsünü elle çalıştırır / çalışma geçmişi |
 | `POST /tailor` | İlana özel ATS CV + kapak yazısı + `grounding_audit` üretir |
 | `POST /approve-dispatch` | Onay doğrulaması ve e-posta / ATS / manuel portal aktarımı |
 | `GET /logs` | Aktarım logları · `GET /logs/scraper` scraper logları |
@@ -99,7 +112,53 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
    doğrulanır; doğrulanamayanlar `gap_skills`’e taşınır. İçerik üretiminde doğrulama
    başarısızsa yerel deterministik üretime düşülür.
 6. **Varsayılan olarak kapalı.** Canlı çekim (`SCRAPER_LIVE_ENABLED`), LinkedIn, gerçek e-posta
-   (`EMAIL_MODE=smtp`) ve özel ağ ATS uç noktaları varsayılan olarak devre dışıdır.
+   (`EMAIL_MODE=smtp`), özel ağ ATS uç noktaları ve otomatik toplama zamanlayıcısı
+   (`AUTO_COLLECT_ENABLED`) varsayılan olarak devre dışıdır.
+7. **Seçim kararı doğrulanır.** Otomatik seçimde modelin `selected` kararı yerel puan eşiğini
+   geçmiyorsa düşürülür; modelin yetenlik listeleri ve gerekçesi Ana CV'ye karşı denetlenir.
+   Ayrıntılar için aşağıdaki "Otomatik ilan toplama" bölümüne bakınız.
+
+## Otomatik ilan toplama ve yapay zekâ destekli seçim
+
+Sistem artık ilanları **elle değil, periyodik olarak** toplayıp Referans Ana CV'ye göre
+seçebilir. Zamanlayıcı FastAPI uygulamasının yaşam döngüsüne bağlıdır: uygulama açılınca
+etkinse kendiliğinden devam eder, kapanırken durur.
+
+| Yetenek | Nerede |
+|---|---|
+| Kaynak / sorgu / limit / periyot ayarları | `PUT /auto-collect` · panel "Otomatik Toplama & AI Seçim" sekmesi |
+| Canlı çekim açık-kapalı | `AutoCollectConfig.live` — **canlı çekim için `SCRAPER_LIVE_ENABLED=true` da gerekir**; ortam anahtarı kapalıyken yalnızca kayıtlı ilanlar işlenir |
+| Analiz ve seçim açık-kapalı | `AutoCollectConfig.analyze` / `.select` |
+| Elle tetikleme | `POST /auto-collect/run` · panel "Şimdi Çalıştır" |
+| Çalışma geçmişi | `GET /auto-collect/runs` · `scrape_runs` tablosu |
+| Kalıcı ayarlar | `app_settings` tablosu (`auto_collect` anahtarı) |
+| Seçim kararları | `job_selections` tablosu · `GET /selections` |
+
+### Karar modeli
+
+Her ilan `selected`, `review` veya `rejected` olarak sınıflandırılır:
+
+* `selected` → uygun; panelde öne çıkarılır, ilan `skipped` olmaktan çıkar,
+* `review` → kararsız; insan incelemesi bekler,
+* `rejected` → uyumsuz; ilan `skipped` olarak işaretlenir (istenirse `apply=false` ile yalnızca
+  kayıt tutulur).
+
+Eşikler `min_score` ve `review_score` ile belirlenir: puan `min_score` üstündeyse `selected`,
+`review_score` üstündeyse `review`, altındaysa `rejected`.
+
+### Doğrulama katmanı (uydurma koruması)
+
+1. **Sunulan ilan kümesi sınırı.** Model yalnızca sunucuda verilen `job_id` değerleri hakkında
+   karar verebilir; listede olmayan kimlik yok sayılır.
+2. **Eşik koruması.** Model `selected` dese bile yerel analiz puanı `min_score` altındaysa karar
+   düşürülür; yerel puandan yüksek puanı `selected` ilan etmesi engellenir.
+3. **Yetenlik doğrulaması.** Modelin `matched_skills` / `gap_skills` listeleri yerel analizin Ana
+   CV'ye karşı doğruladığı maddelerle kesişir; model yeni yetkinlik uyduramaz.
+4. **Gerekçe denetimi.** Model gerekçesi Ana CV'de bulunmayan bir yetkinlik içeriyorsa gerekçe
+   düşürülür, yerine "doğrulanamadı" notu ve yerel analiz gerekçesi yazılır.
+5. **Deterministik yedek.** CrowdAI yapılandırılmamışsa veya hata verirse kararlar yerel
+   deterministik motorla (`deterministic-v1`) verilir; panelde hangi sağlayıcının kullanıldığı
+   görünür.
 
 ## Proxy entegrasyonu
 
@@ -125,30 +184,33 @@ mesajı verilir).
 .venv/bin/python -m pytest tests -q
 ```
 
-99 test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
+118 test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
 denetimi, Ana CV bütünlüğü, grounding kayıtları, proxy havuzu (normalizasyon, rotasyon
-stratejileri, doğrulama, kalıcılık, IP sızıntısı koruması), içerik tekilleştirme ve uçtan uca
-API + onay akışı.
+stratejileri, doğrulama, kalıcılık, IP sızıntısı koruması), otomatik toplama yaşam döngüsü ve
+seçim mantığı (eşik kovaları, uydurma koruması, `skipped` işaretleme), içerik tekilleştirme ve
+uçtan uca API + onay akışı.
 
 ## Klasör düzeni
 
 ```
 aktar_api.py         FastAPI uygulaması (router'lar, /docs, /openapi.json)
-api/routers/         jobs, analysis, tailoring, approval, logs, base_cv, system, legacy
+api/routers/         jobs, analysis, automation, tailoring, approval, logs, base_cv, system, legacy
 config.py            Ortam değişkeni ayarları
-models.py            Pydantic sözleşmesi (5 varlık + istek/yanıt gövdeleri)
+models.py            Pydantic sözleşmesi (varlıklar + istek/yanıt gövdeleri)
 storage.py           SQLite depolama katmanı
 Scraper.py           Proxy + jitter + backoff + retry + dedup çekim servisi
 job_sources.py       Kaynak adaptörleri (JSON-LD + CSS seçici)
 proxy_pool.py        Proxy havuzu (sağlık kontrolü, rotasyon, cooldown)
 crowdai_client.py    OpenAI uyumlu CrowdAI istemcisi (JSON modu, retry)
 cv_analyzer.py       Analiz: match_score, matched_skills, gap_skills, fit_summary
+selection.py         CV'ye uygunluğa göre ilan seçimi (CrowdAI + yerel doğrulama)
+collector.py         Otomatik toplama zamanlayıcısı (çekim → analiz → seçim)
 matcher_cv.py        ATS CV + kapak yazısı + grounding_audit + bütünlük denetimi
 deep_links.py        apply_url normalizasyonu ve takip meta verisi
 dispatch.py          E-posta / ATS / manuel portal aktarımı
 reference_cv.py      Referans Ana CV metin ⇄ yapılandırılmış model
 seed_data.py         Demo Ana CV ve demo ilanlar
-ui/                  React + TypeScript kontrol paneli (5 sekme)
+ui/                  React + TypeScript kontrol paneli (6 sekme)
 templates/index.html  Eski tek dosya panel (yedek)
 docs/LOVABLE_PROMPT.md  Lovable promptu (kopyalanabilir)
 ```
