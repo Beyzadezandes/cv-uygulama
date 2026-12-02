@@ -347,6 +347,7 @@ class ScrapeResponse(BaseModel):
 class AnalyzeRequest(BaseModel):
     job_ids: List[str] = Field(default_factory=list)
     all_new: bool = False
+    all: bool = False
     limit: int = Field(default=50, ge=1, le=200)
     provider: ProviderChoice = "auto"
 

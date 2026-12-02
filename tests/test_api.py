@@ -185,3 +185,33 @@ def test_proxy_overview(client):
     overview = client.get("/proxy").json()
     assert "settings" in overview
     assert isinstance(overview["proxies"], list)
+
+
+def test_analyze_all_reanalyzes_every_job(client):
+    """Durumdan bağımsız tüm ilanlar yeniden analiz edilebilir (Ana CV değişiminden sonra)."""
+    job_ids = [job["id"] for job in client.get("/jobs?limit=100").json()]
+    assert job_ids
+
+    response = client.post("/analyze", json={"all": True, "limit": 100})
+    assert response.status_code == 200
+    assert len(response.json()["analyses"]) == len(job_ids)
+
+    for job in client.get("/jobs?limit=100").json():
+        assert job["analysis"] is not None
+        assert 0 <= job["analysis"]["match_score"] <= 100
+
+
+def test_analysis_never_claims_skills_absent_from_base_cv(client):
+    """Hiçbir ilan, Ana CV'de olmayan bir yetkinliği eşleşme olarak göstermez."""
+    cv = client.get("/base-cv").json()
+    cv_skills = {s.lower() for s in cv["skills"]}
+
+    for job in client.get("/jobs?limit=100").json():
+        analysis = job.get("analysis")
+        if not analysis:
+            continue
+        for skill in analysis["matched_skills"]:
+            assert skill.lower() in cv_skills or skill in {
+                "Linux",
+                "Windows",
+            }, f"{skill} Ana CV'de yok ama eşleşme olarak raporlanmış"

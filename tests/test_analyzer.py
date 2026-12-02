@@ -62,6 +62,51 @@ def test_local_analysis_never_invents_skills():
     assert _integrity_check(" ".join(analysis.matched_skills), DEMO_BASE_CV).verified is True
 
 
+def test_unrelated_job_yields_no_fabricated_matches():
+    """Eşleşme yokken yetkinlik uydurulmaz; puan yükselmez."""
+    job = make_job(
+        title="IT Destek Uzmanı",
+        description=(
+            "Kurum içi bilgisayar, yazıcı ve ağ altyapısı desteği verecek IT Destek Uzmanı "
+            "aranmaktadır. Windows işletim sistemi, Active Directory yönetimi ve kullanıcı "
+            "teknik desteği konusunda deneyim beklenir."
+        ),
+    )
+    analysis = local_analyze(DEMO_BASE_CV, job)
+
+    assert analysis.matched_skills == []
+    assert analysis.match_score < 35
+    assert analysis.recommended_action == "skip"
+    assert "Active Directory" in analysis.gap_skills
+
+
+def test_company_name_is_not_treated_as_skill():
+    """Şirket adındaki terim (ör. "Marmara Finans") yetkinlik sayılmaz."""
+    job = make_job(
+        title="Veri Analisti",
+        company="Marmara Finans",
+        description="SQL ve Python ile veri analizi yapan analist aranmaktadır. Power BI deneyimi beklenir.",
+    )
+    analysis = local_analyze(DEMO_BASE_CV, job)
+
+    assert "Finans" not in analysis.matched_skills
+    assert "Python" in analysis.matched_skills
+
+
+def test_match_score_tracks_coverage():
+    """Puan, ilan gereksinimlerinin Ana CV'de karşılanma oranıyla artar."""
+    strong = make_job(
+        description="Python ve FastAPI ile REST API geliştirecek mühendis arıyoruz. PostgreSQL ve Docker deneyimi beklenir."
+    )
+    weak = make_job(
+        description="Kafka, Azure ve RabbitMQ deneyimi olan mühendis arıyoruz. Yalnızca bu üç teknolojiyi bilenler başvursun."
+    )
+
+    strong_score = local_analyze(DEMO_BASE_CV, strong).match_score
+    weak_score = local_analyze(DEMO_BASE_CV, weak).match_score
+    assert strong_score > weak_score
+
+
 def test_gap_list_is_clean():
     """Eşleşmeyen gereksinim listesi ilan jargonuyla dolmamalı."""
     job = make_job()

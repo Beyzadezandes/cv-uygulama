@@ -113,7 +113,7 @@ export const api = {
   getJob: (jobId: string) => request<JobDetail>(`/jobs/${jobId}`),
 
   // --- Analiz --------------------------------------------------------- //
-  analyze: (payload: { job_ids?: string[]; all_new?: boolean; limit?: number; provider?: string }) =>
+  analyze: (payload: { job_ids?: string[]; all_new?: boolean; all?: boolean; limit?: number; provider?: string }) =>
     request<AnalyzeResponse>('/analyze', { method: 'POST', body: JSON.stringify(payload) }),
 
   // --- İlana özel içerik ---------------------------------------------- //

@@ -82,11 +82,13 @@ export default function JobFeed({
     }
   }
 
-  const analyzeAll = async () => {
+  const analyzeAll = async (scope: 'new' | 'all') => {
     setBusy(true)
     setError(null)
     try {
-      const response = await api.analyze({ all_new: true, limit: 50, provider })
+      const response = await api.analyze(
+        scope === 'all' ? { all: true, limit: 100, provider } : { all_new: true, limit: 50, provider },
+      )
       setMessage(`${response.analyses.length} ilan analiz edildi.`)
       await onJobsChanged()
     } catch (err) {
@@ -173,8 +175,11 @@ export default function JobFeed({
             <button className="btn" type="button" disabled={busy || offline} onClick={() => runScrape(false)}>
               Sadece Çek
             </button>
-            <button className="btn" type="button" disabled={busy || offline} onClick={analyzeAll}>
+            <button className="btn" type="button" disabled={busy || offline} onClick={() => analyzeAll('new')}>
               Yeni İlanları Analiz Et
+            </button>
+            <button className="btn" type="button" disabled={busy || offline} onClick={() => analyzeAll('all')}>
+              Tümünü Yeniden Analiz Et
             </button>
             <span className="muted small">
               Referans Ana CV: <strong>{baseCv.full_name || 'tanımlı değil'}</strong> ·{' '}
