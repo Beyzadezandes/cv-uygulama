@@ -21,6 +21,8 @@ from models import (
     DispatchLogView,
     JobAnalysis,
     JobPosting,
+    JobSelection,
+    ScrapeRunView,
     TailoredApplication,
 )
 from utils import utc_now
@@ -112,6 +114,48 @@ CREATE TABLE IF NOT EXISTS dispatch_logs (
     FOREIGN KEY (application_id) REFERENCES tailored_applications(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_dispatch_app ON dispatch_logs(application_id);
+
+-- Panelden yönetilen çalışma zamanı ayarları (proxy havuzu vb.).
+CREATE TABLE IF NOT EXISTS app_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+-- 6) Yapay zekâ destekli CV uygunluğu seçimi.
+CREATE TABLE IF NOT EXISTS job_selections (
+    id             TEXT PRIMARY KEY,
+    job_id         TEXT NOT NULL,
+    verdict        TEXT NOT NULL DEFAULT 'review',
+    match_score    INTEGER NOT NULL DEFAULT 0,
+    rank           INTEGER NOT NULL DEFAULT 0,
+    reasons        TEXT NOT NULL DEFAULT '[]',
+    matched_skills TEXT NOT NULL DEFAULT '[]',
+    gap_skills     TEXT NOT NULL DEFAULT '[]',
+    provider       TEXT NOT NULL DEFAULT 'local',
+    model          TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_job_selections_job ON job_selections(job_id);
+
+-- Otomatik ilan toplama çalışma geçmişi.
+CREATE TABLE IF NOT EXISTS scrape_runs (
+    id         TEXT PRIMARY KEY,
+    trigger    TEXT NOT NULL DEFAULT 'manual',
+    started_at TEXT NOT NULL DEFAULT '',
+    finished_at TEXT NOT NULL DEFAULT '',
+    mode       TEXT NOT NULL DEFAULT 'seed',
+    sources    TEXT NOT NULL DEFAULT '[]',
+    query      TEXT NOT NULL DEFAULT '',
+    fetched    INTEGER NOT NULL DEFAULT 0,
+    inserted   INTEGER NOT NULL DEFAULT 0,
+    duplicates INTEGER NOT NULL DEFAULT 0,
+    analyzed   INTEGER NOT NULL DEFAULT 0,
+    selected   INTEGER NOT NULL DEFAULT 0,
+    errors     TEXT NOT NULL DEFAULT '[]',
+    status     TEXT NOT NULL DEFAULT 'ok'
+);
+CREATE INDEX IF NOT EXISTS idx_scrape_runs_started ON scrape_runs(started_at);
 """
 
 _JSON_FIELDS = {
@@ -131,6 +175,9 @@ _JSON_FIELDS = {
     "grounding_audit",
     "integrity",
     "response_payload",
+    "reasons",
+    "sources",
+    "errors",
 }
 
 _BOOL_FIELDS = {"is_reference", "is_demo"}
@@ -458,6 +505,122 @@ class Storage:
     def get_dispatch_log(self, log_id: str) -> Optional[DispatchLog]:
         rows = self._select("dispatch_logs", "id = ?", (log_id,))
         return DispatchLog(**rows[0]) if rows else None
+
+    # ------------------------------------------------------------------ #
+    # job_selections
+    # ------------------------------------------------------------------ #
+    def insert_selection(self, selection: JobSelection) -> JobSelection:
+        self._insert("job_selections", selection.model_dump())
+        return selection
+
+    def upsert_selection(self, selection: JobSelection) -> JobSelection:
+        """Aynı ilan için yeni seçimi yazar (önceki kayıt silinir)."""
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM job_selections WHERE job_id = ?", (selection.job_id,))
+        self._insert("job_selections", selection.model_dump())
+        return selection
+
+    def latest_selection(self, job_id: str) -> Optional[JobSelection]:
+        rows = self._select(
+            "job_selections", "job_id = ?", (job_id,), order="created_at DESC, rowid DESC"
+        )
+        return JobSelection(**rows[0]) if rows else None
+
+    def list_selections(
+        self,
+        *,
+        verdicts: Optional[Iterable[str]] = None,
+        job_ids: Optional[Iterable[str]] = None,
+        limit: int = 200,
+    ) -> List[JobSelection]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if verdicts:
+            verdict_list = list(verdicts)
+            clauses.append("verdict IN (" + ",".join("?" for _ in verdict_list) + ")")
+            params.extend(verdict_list)
+        if job_ids:
+            id_list = list(job_ids)
+            clauses.append("job_id IN (" + ",".join("?" for _ in id_list) + ")")
+            params.extend(id_list)
+        where = " AND ".join(clauses) if clauses else ""
+        rows = self._select(
+            "job_selections", where, params, order="rank ASC, match_score DESC, created_at DESC"
+        )
+        return [JobSelection(**row) for row in rows[:limit]]
+
+    def selected_job_ids(self) -> List[str]:
+        rows = self._select("job_selections", "verdict IN ('selected','review')", order="")
+        return [row["job_id"] for row in rows]
+
+    def selection_views(self, selections: List[JobSelection]) -> List[JobSelection]:
+        """Seçimlere ilan bilgilerini ekler."""
+        views: List[JobSelection] = []
+        for selection in selections:
+            job = self.get_job(selection.job_id)
+            payload = selection.model_dump()
+            payload.update(
+                {
+                    "job_title": job.title if job else "",
+                    "job_company": job.company if job else "",
+                    "job_source": job.source if job else "",
+                    "apply_url": job.apply_url if job else "",
+                }
+            )
+            views.append(JobSelection(**payload))
+        return views
+
+    # ------------------------------------------------------------------ #
+    # scrape_runs (otomatik toplama geçmişi)
+    # ------------------------------------------------------------------ #
+    def insert_scrape_run(self, run: "ScrapeRunView") -> "ScrapeRunView":
+        self._insert("scrape_runs", run.model_dump())
+        return run
+
+    def list_scrape_runs(self, limit: int = 50) -> List["ScrapeRunView"]:
+        rows = self._select("scrape_runs", order="started_at DESC, rowid DESC")
+        return [ScrapeRunView(**row) for row in rows[:limit]]
+
+    def latest_scrape_run(self) -> Optional["ScrapeRunView"]:
+        rows = self._select("scrape_runs", order="started_at DESC, rowid DESC")
+        return ScrapeRunView(**rows[0]) if rows else None
+
+    # ------------------------------------------------------------------ #
+    # app_settings (panelden yönetilen çalışma zamanı ayarları)
+    # ------------------------------------------------------------------ #
+    def get_setting(self, key: str, default: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        rows = self._select("app_settings", "key = ?", (key,))
+        if not rows:
+            return dict(default or {})
+        raw = rows[0].get("value")
+        try:
+            payload = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            payload = {}
+        return payload if isinstance(payload, dict) else dict(default or {})
+
+    def set_setting(self, key: str, value: Dict[str, Any]) -> Dict[str, Any]:
+        payload = json.dumps(value, ensure_ascii=False)
+        with self._cursor() as cursor:
+            cursor.execute("SELECT 1 FROM app_settings WHERE key = ?", (key,))
+            exists = cursor.fetchone() is not None
+        if exists:
+            with self._cursor() as cursor:
+                cursor.execute(
+                    "UPDATE app_settings SET value = ?, updated_at = ? WHERE key = ?",
+                    (payload, utc_now(), key),
+                )
+        else:
+            with self._cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (key, payload, utc_now()),
+                )
+        return value
+
+    def delete_setting(self, key: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM app_settings WHERE key = ?", (key,))
 
     # ------------------------------------------------------------------ #
     # Birleşik görünümler

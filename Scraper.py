@@ -18,14 +18,20 @@ from __future__ import annotations
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Dict, Iterable, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 import httpx
 
 from config import Settings, get_settings
 from job_sources import SOURCES, get_adapter, parse_html
-from models import JobPosting, ScrapeRun
-from proxy_pool import DIRECT_PROXY, ProxyPool, build_pool
+from models import JobPosting, ProxyState, ScrapeRun
+from proxy_pool import (
+    DIRECT_PROXY,
+    ProxyError,
+    ProxyPool,
+    build_pool,
+    mask_proxy_credentials,
+)
 from storage import Storage
 from utils import new_id, sha256_hex, utc_now
 
@@ -63,7 +69,8 @@ class ScrapeLogEntry:
             "level": self.level,
             "message": self.message,
             "url": self.url,
-            "proxy": self.proxy,
+            # Proxy kimlik bilgileri loglara yazılmaz (yalnızca maskeli adres).
+            "proxy": mask_proxy_credentials(self.proxy),
             "status_code": self.status_code,
             "attempt": self.attempt,
             "duration_ms": self.duration_ms,
@@ -72,6 +79,9 @@ class ScrapeLogEntry:
 
 class ScraperService:
     """Çok kaynaklı, proxy destekli ilan toplayıcı."""
+
+    #: Proxy havuzu durumunun saklandığı ayar anahtarı.
+    PROXY_STATE_KEY = "proxy_pool"
 
     def __init__(
         self,
@@ -89,12 +99,78 @@ class ScraperService:
             cooldown_seconds=self.settings.proxy_cooldown_seconds,
             max_consecutive_failures=self.settings.proxy_max_consecutive_failures,
             timeout_seconds=self.settings.scraper_timeout_seconds,
+            allow_direct=self.settings.proxy_allow_direct,
+            rotation_strategy=self.settings.proxy_rotation_strategy,
         )
         self.transport = transport
         self._sleep = sleep_fn
         self._rng = random.Random()
         self.logs: List[ScrapeLogEntry] = []
         self._max_logs = 500
+        self._restore_proxy_state()
+
+    # ------------------------------------------------------------------ #
+    # Proxy havuzu yönetimi
+    # ------------------------------------------------------------------ #
+    def _restore_proxy_state(self) -> None:
+        """Panelden eklenen proxy'leri ve istatistikleri geri yükler."""
+        if self.storage is None:
+            return
+        try:
+            state = self.storage.get_setting(self.PROXY_STATE_KEY)
+        except Exception:  # pragma: no cover - depolama hatası çekimi durdurmasın
+            return
+        if state:
+            self.pool.load_state(state)
+
+    def persist_proxy_state(self) -> None:
+        """Havuz durumunu (proxy listesi + istatistikler) kalıcı hale getirir."""
+        if self.storage is None or not self.settings.proxy_persist_stats:
+            return
+        try:
+            self.storage.set_setting(self.PROXY_STATE_KEY, self.pool.to_dict())
+        except Exception:  # pragma: no cover
+            pass
+
+    def add_proxy(self, url: str, label: str = "", validate: Optional[bool] = None) -> ProxyState:
+        """Havuza proxy ekler ve isteğe bağlı olarak doğrular."""
+        entry = self.pool.add(url, label=label, origin="manual")
+        should_validate = (
+            self.settings.proxy_validate_on_add if validate is None else bool(validate)
+        )
+        if should_validate:
+            self.pool.validate(entry.url, transport=self.transport)
+        self.persist_proxy_state()
+        return self.pool.get(entry.url).to_state()
+
+    def remove_proxy(self, url: str) -> bool:
+        """Proxy'yi havuzdan çıkarır (ham veya maskeli adres kabul edilir)."""
+        entry = self.pool.resolve(url)
+        if entry is None:
+            return False
+        removed = self.pool.remove(entry.url)
+        if removed:
+            self.persist_proxy_state()
+        return removed
+
+    def toggle_proxy(self, url: str, enabled: bool) -> Optional[ProxyState]:
+        """Proxy'yi etkin/pasif yapar (ham veya maskeli adres kabul edilir)."""
+        entry = self.pool.resolve(url)
+        if entry is None:
+            return None
+        state = self.pool.toggle(entry.url, enabled)
+        self.persist_proxy_state()
+        return state
+
+    def set_rotation_strategy(self, strategy: str) -> str:
+        value = self.pool.set_rotation_strategy(strategy)
+        self.persist_proxy_state()
+        return value
+
+    def set_allow_direct(self, allow: bool) -> bool:
+        self.pool.set_allow_direct(allow)
+        self.persist_proxy_state()
+        return self.pool.allow_direct
 
     # ------------------------------------------------------------------ #
     # Loglama
@@ -135,6 +211,10 @@ class ScraperService:
         proxies = None
         if proxy and proxy != DIRECT_PROXY:
             proxies = proxy if "://" in proxy else f"http://{proxy}"
+        # Özel transport verildiğinde (test kuklası) proxy parametresi verilmez;
+        # httxt özel transport'u proxy bağlantısının önüne koyar.
+        if self.transport is not None:
+            proxies = None
         return httpx.Client(
             timeout=self.settings.scraper_timeout_seconds,
             transport=self.transport,
@@ -154,13 +234,30 @@ class ScraperService:
         self._sleep(self._rng.uniform(low, high))
 
     def fetch(self, url: str, source: str = "") -> Optional[str]:
-        """Tek sayfayı indirir; hata durumunda `None` döner (loglanmış olarak)."""
+        """Tek sayfayı indirir; hata durumunda `None` döner (loglanmış olarak).
+
+        Her denemede havuzdan bir proxy seçilir. 403/429 gibi engelleme yanıtlarında
+        proxy devre dışı bırakılır ve sıradaki denemede başka bir proxy kullanılır.
+        `PROXY_ALLOW_DIRECT=false` ise doğrudan bağlantı hiç seçilmez.
+        """
         attempts = self.settings.scraper_max_retries
         base_backoff = self.settings.scraper_backoff_base_seconds
         last_proxy = DIRECT_PROXY
 
         for attempt in range(1, attempts + 1):
-            proxy = self.pool.next_proxy()
+            try:
+                proxy = self.pool.next_proxy()
+            except ProxyError as exc:
+                self.log(
+                    ScrapeLogEntry(
+                        source=source,
+                        level="error",
+                        message=f"Proxy seçilemedi: {exc}",
+                        url=url,
+                        attempt=attempt,
+                    )
+                )
+                return None
             last_proxy = proxy
             started = time.perf_counter()
             try:
@@ -181,7 +278,7 @@ class ScraperService:
                             duration_ms=round(duration, 2),
                         )
                     )
-                    self.pool.report_failure(proxy, f"HTTP {response.status_code}")
+                    self.pool.report_block(proxy, response.status_code)
                     if attempt < attempts:
                         self._sleep(base_backoff * (2 ** (attempt - 1)) + self._rng.uniform(0, 0.5))
                     continue
@@ -246,6 +343,7 @@ class ScraperService:
                 attempt=attempts,
             )
         )
+        self.persist_proxy_state()
         return None
 
     # ------------------------------------------------------------------ #
@@ -374,6 +472,7 @@ class ScraperService:
 
         run.finished_at = utc_now()
         run.status = "ok" if not run.errors else ("partial" if run.inserted else "failed")
+        self.persist_proxy_state()
         return collected, run
 
     def _to_job_posting(self, raw: Dict[str, str], content_hash: str, query: str) -> JobPosting:
@@ -420,9 +519,16 @@ class ScraperService:
                 timeout_seconds=self.settings.scraper_timeout_seconds,
                 backoff_base_seconds=self.settings.scraper_backoff_base_seconds,
                 detail_fetch_limit=self.settings.scraper_detail_fetch_limit,
-                proxy_urls=list(self.settings.proxy_urls),
+                proxy_urls=[mask_proxy_credentials(url) for url in self.settings.proxy_urls],
+                rotation_strategy=self.pool.rotation_strategy,
+                allow_direct=self.pool.allow_direct,
+                persist_stats=self.settings.proxy_persist_stats,
             ),
             live_allowed_sources=self.allowed_sources(),
+            stats=self.pool.stats(),
+            rotation_strategy=self.pool.rotation_strategy,
+            allow_direct=self.pool.allow_direct,
+            health_url=self.settings.proxy_health_url,
         )
 
 

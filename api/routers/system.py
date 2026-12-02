@@ -9,7 +9,17 @@ from api.dependencies import get_scraper, get_settings, get_storage
 from crowdai_client import get_crowdai_client
 from dispatch import dump_outbox, outbox_listing
 from job_sources import list_sources
-from models import CrowdAIStatus, HealthStatus, OkResponse, ProxyOverview, ProxyState
+from models import (
+    CrowdAIStatus,
+    HealthStatus,
+    OkResponse,
+    ProxyEntryRequest,
+    ProxyOverview,
+    ProxySettingsUpdate,
+    ProxyState,
+    ProxyStats,
+)
+from proxy_pool import ProxyError
 from storage import Storage
 
 router = APIRouter(tags=["system"])
@@ -38,17 +48,74 @@ def proxy_overview(scraper=Depends(get_scraper)) -> ProxyOverview:
     return scraper.proxy_overview()
 
 
+@router.get("/proxy/stats", response_model=ProxyStats, summary="Proxy havuzu toplu istatistikleri")
+def proxy_stats(scraper=Depends(get_scraper)) -> ProxyStats:
+    return scraper.pool.stats()
+
+
+@router.post("/proxy", response_model=ProxyState, summary="Havuza proxy ekler (isteğe bağlı doğrulamayla)")
+def add_proxy(payload: ProxyEntryRequest, scraper=Depends(get_scraper)) -> ProxyState:
+    try:
+        return scraper.add_proxy(payload.url, label=payload.label, validate=payload.check)
+    except ProxyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete("/proxy/{proxy_url:path}", response_model=OkResponse, summary="Proxy'yi havuzdan çıkarır")
+def remove_proxy(proxy_url: str, scraper=Depends(get_scraper)) -> OkResponse:
+    try:
+        removed = scraper.remove_proxy(proxy_url)
+    except ProxyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not removed:
+        raise HTTPException(status_code=404, detail="Proxy bulunamadı.")
+    return OkResponse(message="Proxy havuzdan çıkarıldı.")
+
+
 @router.post("/proxy/health-check", response_model=List[ProxyState], summary="Proxy havuzunu sağlık kontrolünden geçirir")
 def proxy_health_check(scraper=Depends(get_scraper)) -> List[ProxyState]:
-    return scraper.pool.health_check()
+    states = scraper.pool.health_check()
+    scraper.persist_proxy_state()
+    return states
+
+
+@router.post(
+    "/proxy/{proxy_url:path}/validate",
+    response_model=ProxyState,
+    summary="Tek bir proxy'yi sağlık kontrolünden geçirir",
+)
+def validate_proxy(proxy_url: str, scraper=Depends(get_scraper)) -> ProxyState:
+    entry = scraper.pool.resolve(proxy_url)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Proxy bulunamadı.")
+    try:
+        state = scraper.pool.validate(entry.url)
+    except ProxyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    scraper.persist_proxy_state()
+    return state
 
 
 @router.post("/proxy/{proxy_url:path}/toggle", response_model=ProxyState, summary="Proxy'yi etkin/pasif yapar")
 def toggle_proxy(proxy_url: str, enabled: bool = True, scraper=Depends(get_scraper)) -> ProxyState:
-    state = scraper.pool.toggle(proxy_url, enabled)
+    state = scraper.toggle_proxy(proxy_url, enabled)
     if state is None:
         raise HTTPException(status_code=404, detail="Proxy bulunamadı.")
     return state
+
+
+@router.patch("/proxy/settings", response_model=ProxyOverview, summary="Rotasyon stratejisi ve doğrudan bağlantı ayarı")
+def update_proxy_settings(
+    payload: ProxySettingsUpdate, scraper=Depends(get_scraper)
+) -> ProxyOverview:
+    if payload.rotation_strategy:
+        try:
+            scraper.set_rotation_strategy(payload.rotation_strategy)
+        except ProxyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if payload.allow_direct is not None:
+        scraper.set_allow_direct(payload.allow_direct)
+    return scraper.proxy_overview()
 
 
 @router.get("/sources", summary="Desteklenen ilan kaynakları")

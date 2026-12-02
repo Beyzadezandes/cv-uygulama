@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 from crowdai_client import CrowdAIClient, CrowdAIError, CrowdAINotConfigured, get_crowdai_client
 from models import BaseCV, JobAnalysis, JobPosting, SkillEvidence
 from skills import extract_skills, extra_tech_terms, skill_names
-from utils import clamp, new_id, utc_now
+from utils import clamp, new_id, overlap_ratio, token_set, utc_now
 
 # --------------------------------------------------------------------------- #
 # Promptlar
@@ -94,6 +94,16 @@ def job_text(job: JobPosting) -> str:
     return f"{head}\n{meta}\n{job.description}".strip()
 
 
+def cv_context_text(cv: BaseCV) -> str:
+    """Ana CV'nin deneyim/proje anlatımı — ilan metniyle bağlam örtüşmesi için."""
+    parts: List[str] = [cv.summary]
+    for item in cv.experience:
+        parts.append(" ".join([item.title, item.company, *item.bullets]))
+    for item in cv.projects:
+        parts.append(" ".join([item.name, item.role, *item.bullets]))
+    return " ".join(part for part in parts if part)
+
+
 def _normalize_skill_list(values) -> List[str]:
     if not isinstance(values, list):
         return []
@@ -132,28 +142,31 @@ def local_analyze(cv: BaseCV, job: JobPosting) -> JobAnalysis:
     """CrowdAI olmadan çalışan deterministik eşleştirme motoru."""
     cv_text = base_cv_text(cv)
     job_desc = job_text(job)
+    # Yetkinlik çıkarımında yalnızca ilan başlığı ve açıklaması kullanılır; şirket adı
+    # (ör. "Marmara Finans") yanlışlıkla yetkinlik sayılmasın diye dışarıda bırakılır.
+    requirements_text = f"{job.title}\n{job.description}"
 
     cv_skills = set(skill_names(cv_text))
-    job_skills = set(skill_names(job_desc))
+    job_skills = set(skill_names(requirements_text))
 
     matched = sorted(cv_skills & job_skills)
     gaps = sorted(job_skills - cv_skills)
 
-    # Ana CV'de geçen ancak ilanda adı geçmeyen yetkinlikler de eşleşme olarak sayılabilir
-    # (nitelik eşleşmesi); ancak bu, şeffaflık için gap listesine dokunmaz.
-    if not matched and cv_skills:
-        matched = sorted(cv_skills)[:5]
-
     # Taksonomi dışı ek teknik terimler de gerçek boşluk olarak raporlanır.
-    extra_job_terms = set(extra_tech_terms(job_desc)) - set(extra_tech_terms(cv_text))
+    extra_job_terms = set(extra_tech_terms(requirements_text)) - set(extra_tech_terms(cv_text))
     gaps = sorted(set(gaps) | extra_job_terms)
 
-    coverage = len(matched) / max(len(job_skills), 1)
-    score = _coerce_score(round(45 + 45 * coverage) if job_skills else 35)
+    # Puan iki bileşenden gelir:
+    #   * yetkinlik kapsaması (0-85): ilanın kanonik gereksinimlerinden ne kadarı Ana CV'de var
+    #   * bağlam örtüşmesi  (0-15): ilan metni ile Ana CV deneyim/proje maddelerinin ortak terimleri
+    # Eşleşme bulunmadığında puan yükselmez; uydurma eşleşme üretilmez.
+    coverage = len(matched) / len(job_skills) if job_skills else 0.0
+    context = overlap_ratio(token_set(requirements_text), token_set(cv_context_text(cv)))
+    score = _coerce_score(round(85 * coverage + 15 * min(1.0, context)))
 
-    if score >= 78 and not gaps:
+    if score >= 80 and not gaps:
         action = "strong_apply"
-    elif score >= 45:
+    elif score >= 35:
         action = "tailor_and_review"
     else:
         action = "skip"

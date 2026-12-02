@@ -153,6 +153,7 @@ export interface JobPostingView extends JobPosting {
   application_id: string | null
   approval_status: ApprovalStatus | null
   apply: ApplyLink | null
+  selection: SelectionSummary | null
 }
 
 export interface JobDetail {
@@ -292,6 +293,7 @@ export interface ApproveDispatchResponse {
 
 export interface ProxyState {
   url: string
+  masked_url: string
   enabled: boolean
   healthy: boolean
   success_count: number
@@ -301,6 +303,26 @@ export interface ProxyState {
   cooldown_until: number
   last_checked_at: string | null
   last_error: string
+  label: string
+  origin: string
+  added_at: string
+  is_direct: boolean
+  success_rate: number
+  in_cooldown: boolean
+}
+
+export interface ProxyStats {
+  total: number
+  enabled: number
+  healthy: number
+  in_cooldown: number
+  success_count: number
+  failure_count: number
+  requests: number
+  success_rate: number
+  avg_latency_ms: number | null
+  rotations: number
+  blocks: number
 }
 
 export interface ScraperSettings {
@@ -314,12 +336,19 @@ export interface ScraperSettings {
   backoff_base_seconds: number
   detail_fetch_limit: number
   proxy_urls: string[]
+  rotation_strategy: string
+  allow_direct: boolean
+  persist_stats: boolean
 }
 
 export interface ProxyOverview {
   proxies: ProxyState[]
   settings: ScraperSettings
   live_allowed_sources: string[]
+  stats: ProxyStats
+  rotation_strategy: string
+  allow_direct: boolean
+  health_url: string
 }
 
 export interface SourceInfo {
@@ -361,4 +390,85 @@ export interface DispatchPackage {
   instructions: string
   sections: { label: string; key: string; content: string }[]
   files: { name: string; content: string; mime: string }[]
+}
+
+// --- Otomasyon: CV'ye uygunluğa göre ilan seçimi -------------------------- //
+
+export type SelectionVerdict = 'selected' | 'review' | 'rejected'
+
+export type RunTrigger = 'manual' | 'auto' | 'selection'
+
+export interface JobSelection {
+  id: string
+  job_id: string
+  verdict: SelectionVerdict
+  match_score: number
+  rank: number
+  reasons: string[]
+  matched_skills: string[]
+  gap_skills: string[]
+  provider: string
+  model: string
+  created_at: string
+  job_title: string
+  job_company: string
+  job_source: string
+  apply_url: string
+}
+
+export interface SelectionSummary {
+  verdict: SelectionVerdict
+  match_score: number
+  rank: number
+  reasons: string[]
+  provider: string
+  created_at: string
+}
+
+export interface SelectionRequest {
+  job_ids?: string[]
+  all?: boolean
+  limit?: number
+  provider?: ProviderChoice
+  min_score?: number
+  review_score?: number
+  apply?: boolean
+  only_unspecified?: boolean
+}
+
+export interface SelectionResponse {
+  selections: JobSelection[]
+  selected_count: number
+  review_count: number
+  rejected_count: number
+  provider: string
+  model: string
+}
+
+export interface ScrapeRunView extends ScrapeRun {
+  trigger: RunTrigger
+  analyzed: number
+  selected: number
+}
+
+export interface AutoCollectConfig {
+  enabled: boolean
+  interval_minutes: number
+  sources: string[]
+  query: string
+  limit: number
+  live: boolean
+  analyze: boolean
+  select: boolean
+  provider: ProviderChoice
+  min_score: number
+  review_score: number
+}
+
+export interface AutoCollectStatus {
+  config: AutoCollectConfig
+  running: boolean
+  last_run: ScrapeRunView | null
+  next_run_at: string
+  runs: ScrapeRunView[]
 }

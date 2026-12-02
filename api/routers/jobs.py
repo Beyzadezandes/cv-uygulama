@@ -17,15 +17,17 @@ from models import (
     ScrapeRequest,
     ScrapeResponse,
     ScrapeRun,
+    SelectionSummary,
 )
 from storage import Storage
 
 router = APIRouter(tags=["jobs"])
 
 
-def _view(job: JobPosting, storage: Storage, analyses, applications) -> JobPostingView:
+def _view(job: JobPosting, storage: Storage, analyses, applications, selections=None) -> JobPostingView:
     analysis = analyses.get(job.id)
     application = applications.get(job.id)
+    selection = (selections or {}).get(job.id)
     link = prepare_apply_link(
         job.apply_url,
         title=job.title,
@@ -54,7 +56,27 @@ def _view(job: JobPosting, storage: Storage, analyses, applications) -> JobPosti
         application_id=application.id if application else None,
         approval_status=application.approval_status if application else None,
         apply=link,
+        selection=(
+            SelectionSummary(
+                verdict=selection.verdict,
+                match_score=selection.match_score,
+                rank=selection.rank,
+                reasons=selection.reasons,
+                provider=selection.provider,
+                created_at=selection.created_at,
+            )
+            if selection
+            else None
+        ),
     )
+
+
+def _selections_map(storage: Storage) -> dict:
+    """Her ilan için en güncel seçim kararı."""
+    result = {}
+    for selection in storage.list_selections(limit=1000):
+        result.setdefault(selection.job_id, selection)
+    return result
 
 
 @router.post(
@@ -93,6 +115,7 @@ def scrape(request: ScrapeRequest, storage: Storage = Depends(get_storage), scra
     analyses.update(storage.latest_analyses_map())
     for application in storage.list_applications():
         applications.setdefault(application.job_id, application)
+    selections = _selections_map(storage)
 
     visible_jobs = list(jobs)
     if request.min_score is not None:
@@ -104,7 +127,7 @@ def scrape(request: ScrapeRequest, storage: Storage = Depends(get_storage), scra
 
     return ScrapeResponse(
         run=run,
-        jobs=[_view(job, storage, analyses, applications) for job in visible_jobs],
+        jobs=[_view(job, storage, analyses, applications, selections) for job in visible_jobs],
         analyses=list(analyses.values()),
     )
 
@@ -122,7 +145,8 @@ def list_jobs(
     jobs = storage.list_jobs(sources=source, statuses=status, min_score=min_score, query=q, limit=limit, offset=offset)
     analyses = storage.latest_analyses_map()
     applications = {app.job_id: app for app in storage.list_applications()}
-    return [_view(job, storage, analyses, applications) for job in jobs]
+    selections = _selections_map(storage)
+    return [_view(job, storage, analyses, applications, selections) for job in jobs]
 
 
 @router.get("/jobs/{job_id}", response_model=JobDetail, summary="İlan detayı (analiz ve başvuru dahil)")
@@ -133,8 +157,9 @@ def get_job(job_id: str, storage: Storage = Depends(get_storage)) -> JobDetail:
     analyses = storage.latest_analyses_map()
     application = storage.application_for_job(job_id)
     applications = {job_id: application} if application else {}
+    selections = _selections_map(storage)
     return JobDetail(
-        job=_view(job, storage, analyses, applications),
+        job=_view(job, storage, analyses, applications, selections),
         analysis=storage.latest_analysis(job_id),
         application=application,
     )

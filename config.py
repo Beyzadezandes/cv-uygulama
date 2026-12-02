@@ -101,6 +101,10 @@ class Settings:
     proxy_health_url: str
     proxy_cooldown_seconds: int
     proxy_max_consecutive_failures: int
+    proxy_allow_direct: bool
+    proxy_rotation_strategy: str
+    proxy_persist_stats: bool
+    proxy_validate_on_add: bool
 
     # E-posta / ATS
     email_mode: str
@@ -117,6 +121,20 @@ class Settings:
     deep_link_utm_enabled: bool
     deep_link_utm_source: str
     deep_link_utm_medium: str
+
+    # Otomatik ilan toplama (ilk çalıştırmada varsayılanlar; panelden kalıcı olarak
+    # değiştirilebilir ve `app_settings` tablosunda saklanır).
+    auto_collect_enabled: bool
+    auto_collect_interval_minutes: int
+    auto_collect_sources: Tuple[str, ...]
+    auto_collect_query: str
+    auto_collect_limit: int
+    auto_collect_live: bool
+    auto_collect_analyze: bool
+    auto_collect_select: bool
+    auto_collect_provider: str
+    auto_collect_min_score: int
+    auto_collect_review_score: int
 
     @property
     def crowdai_configured(self) -> bool:
@@ -165,6 +183,10 @@ def load_settings() -> Settings:
         proxy_health_url=_env("PROXY_HEALTH_URL", "https://example.com/"),
         proxy_cooldown_seconds=_int("PROXY_COOLDOWN_SECONDS", 120, 1),
         proxy_max_consecutive_failures=_int("PROXY_MAX_CONSECUTIVE_FAILURES", 3, 1),
+        proxy_allow_direct=_bool("PROXY_ALLOW_DIRECT", True),
+        proxy_rotation_strategy=_env("PROXY_ROTATION_STRATEGY", "random").lower(),
+        proxy_persist_stats=_bool("PROXY_PERSIST_STATS", True),
+        proxy_validate_on_add=_bool("PROXY_VALIDATE_ON_ADD", True),
         email_mode=_env("EMAIL_MODE", "outbox").lower(),
         smtp_host=_env("SMTP_HOST"),
         smtp_port=_int("SMTP_PORT", 587, 1, 65535),
@@ -177,6 +199,17 @@ def load_settings() -> Settings:
         deep_link_utm_enabled=_bool("DEEP_LINK_UTM_ENABLED", False),
         deep_link_utm_source=_env("DEEP_LINK_UTM_SOURCE", "jobmatch"),
         deep_link_utm_medium=_env("DEEP_LINK_UTM_MEDIUM", "automation"),
+        auto_collect_enabled=_bool("AUTO_COLLECT_ENABLED", False),
+        auto_collect_interval_minutes=_int("AUTO_COLLECT_INTERVAL_MINUTES", 30, 1, 1440),
+        auto_collect_sources=_csv("AUTO_COLLECT_SOURCES", ()),
+        auto_collect_query=_env("AUTO_COLLECT_QUERY"),
+        auto_collect_limit=_int("AUTO_COLLECT_LIMIT", 20, 1, 200),
+        auto_collect_live=_bool("AUTO_COLLECT_LIVE", False),
+        auto_collect_analyze=_bool("AUTO_COLLECT_ANALYZE", True),
+        auto_collect_select=_bool("AUTO_COLLECT_SELECT", True),
+        auto_collect_provider=_env("AUTO_COLLECT_PROVIDER", "auto").lower(),
+        auto_collect_min_score=_int("AUTO_COLLECT_MIN_SCORE", 60, 0, 100),
+        auto_collect_review_score=_int("AUTO_COLLECT_REVIEW_SCORE", 40, 0, 100),
     )
 
 

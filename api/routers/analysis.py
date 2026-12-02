@@ -27,6 +27,11 @@ def analyze(request: AnalyzeRequest, storage: Storage = Depends(get_storage)) ->
         jobs = [storage.get_job(job_id) for job_id in request.job_ids]
         jobs = [job for job in jobs if job is not None]
         skipped = [job_id for job_id in request.job_ids if storage.get_job(job_id) is None]
+    elif request.all:
+        # Durumdan bağımsız olarak tüm ilanlar yeniden analiz edilir
+        # (ör. Referans Ana CV güncellendikten sonra).
+        jobs = storage.list_jobs(limit=request.limit)
+        skipped = []
     elif request.all_new:
         jobs = storage.list_jobs(statuses=["new"], limit=request.limit)
         skipped = []

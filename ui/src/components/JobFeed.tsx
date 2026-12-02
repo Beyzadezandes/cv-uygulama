@@ -11,7 +11,19 @@ import {
   ScorePill,
   STATUS_LABELS,
 } from './ui'
-import type { BaseCV, JobPostingView, SourceInfo } from '../types'
+import type { BaseCV, JobPostingView, SelectionVerdict, SourceInfo } from '../types'
+
+const SELECTION_LABELS: Record<SelectionVerdict, string> = {
+  selected: 'AI: Seçildi',
+  review: 'AI: İncelemeye Alındı',
+  rejected: 'AI: Reddedildi',
+}
+
+const SELECTION_TONES: Record<SelectionVerdict, 'success' | 'warning' | 'danger'> = {
+  selected: 'success',
+  review: 'warning',
+  rejected: 'danger',
+}
 
 interface Props {
   jobs: JobPostingView[]
@@ -39,11 +51,13 @@ export default function JobFeed({
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [provider, setProvider] = useState<'auto' | 'crowdai' | 'local'>('auto')
+  const [selectionFilter, setSelectionFilter] = useState<SelectionVerdict | 'all'>('all')
 
   const filtered = useMemo(() => {
     return jobs.filter((job) => {
       if (activeSources.length && !activeSources.includes(job.source)) return false
       if (minScore > 0 && (job.analysis?.match_score ?? 0) < minScore) return false
+      if (selectionFilter !== 'all' && job.selection?.verdict !== selectionFilter) return false
       if (query) {
         const needle = query.toLocaleLowerCase('tr')
         const haystack = `${job.title} ${job.company} ${job.location} ${job.description}`.toLocaleLowerCase('tr')
@@ -51,7 +65,7 @@ export default function JobFeed({
       }
       return true
     })
-  }, [jobs, activeSources, minScore, query])
+  }, [jobs, activeSources, minScore, selectionFilter, query])
 
   const toggleSource = (key: string) => {
     setActiveSources((prev) => (prev.includes(key) ? prev.filter((s) => s !== key) : [...prev, key]))
@@ -82,11 +96,13 @@ export default function JobFeed({
     }
   }
 
-  const analyzeAll = async () => {
+  const analyzeAll = async (scope: 'new' | 'all') => {
     setBusy(true)
     setError(null)
     try {
-      const response = await api.analyze({ all_new: true, limit: 50, provider })
+      const response = await api.analyze(
+        scope === 'all' ? { all: true, limit: 100, provider } : { all_new: true, limit: 50, provider },
+      )
       setMessage(`${response.analyses.length} ilan analiz edildi.`)
       await onJobsChanged()
     } catch (err) {
@@ -141,6 +157,27 @@ export default function JobFeed({
             ))}
           </div>
 
+          <div className="row-tight">
+            <span className="small muted">AI seçim filtresi:</span>
+            {(
+              [
+                ['all', 'Tümü'],
+                ['selected', 'Seçildi'],
+                ['review', 'İnceleme'],
+                ['rejected', 'Reddedildi'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className={`chip-toggle ${selectionFilter === key ? 'on' : ''}`}
+                onClick={() => setSelectionFilter(key)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <div className="grid grid-3">
             <Field label="Arama terimi">
               <input
@@ -173,8 +210,11 @@ export default function JobFeed({
             <button className="btn" type="button" disabled={busy || offline} onClick={() => runScrape(false)}>
               Sadece Çek
             </button>
-            <button className="btn" type="button" disabled={busy || offline} onClick={analyzeAll}>
+            <button className="btn" type="button" disabled={busy || offline} onClick={() => analyzeAll('new')}>
               Yeni İlanları Analiz Et
+            </button>
+            <button className="btn" type="button" disabled={busy || offline} onClick={() => analyzeAll('all')}>
+              Tümünü Yeniden Analiz Et
             </button>
             <span className="muted small">
               Referans Ana CV: <strong>{baseCv.full_name || 'tanımlı değil'}</strong> ·{' '}
@@ -213,6 +253,11 @@ export default function JobFeed({
                     </div>
                     <div className="row-tight">
                       {job.analysis ? <ScorePill score={job.analysis.match_score} /> : <Badge>Analiz yok</Badge>}
+                      {job.selection && (
+                        <Badge tone={SELECTION_TONES[job.selection.verdict]}>
+                          {SELECTION_LABELS[job.selection.verdict]}
+                        </Badge>
+                      )}
                     </div>
                   </div>
 

@@ -4,6 +4,7 @@ import ReferenceCv from './components/ReferenceCv'
 import Studio from './components/Studio'
 import Approval from './components/Approval'
 import ProxySettings from './components/ProxySettings'
+import Automation from './components/Automation'
 import { Alert, Badge, Spinner } from './components/ui'
 import { api } from './services/api'
 import {
@@ -26,7 +27,7 @@ import type {
   TailoredApplication,
 } from './types'
 
-type SectionKey = 'jobs' | 'basecv' | 'studio' | 'approval' | 'proxy'
+type SectionKey = 'jobs' | 'basecv' | 'studio' | 'approval' | 'proxy' | 'automation'
 
 const NAV: { key: SectionKey; label: string; hint: string }[] = [
   { key: 'jobs', label: 'İlan Akışı ve Analiz', hint: 'Kaynak filtreleri, uyum skoru, içerik üretimi' },
@@ -34,6 +35,7 @@ const NAV: { key: SectionKey; label: string; hint: string }[] = [
   { key: 'studio', label: 'Dinamik CV & Kapak Yazısı Stüdyosu', hint: 'Editörler ve doğrulama notları' },
   { key: 'approval', label: 'Onay ve Aktarım (E-Posta / ATS)', hint: 'İnsan onayı ve gönderim logları' },
   { key: 'proxy', label: 'Proxy & Scraper Ayarları', hint: 'Havuz, hız, loglar' },
+  { key: 'automation', label: 'Otomatik Toplama & AI Seçim', hint: 'Zamanlayıcı, eşikler, seçim geçmişi' },
 ]
 
 export default function App() {
@@ -249,6 +251,14 @@ export default function App() {
 
         {section === 'proxy' && (
           <ProxySettings proxy={proxy} sources={sources} onRefresh={loadAll} />
+        )}
+
+        {section === 'automation' && (
+          <Automation
+            sources={sources}
+            liveScrapingEnabled={health?.live_scraping ?? false}
+            onJobsChanged={reloadJobs}
+          />
         )}
       </main>
     </div>
