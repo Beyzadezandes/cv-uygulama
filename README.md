@@ -47,12 +47,18 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 ### API
 
 ```bash
-.venv/bin/python -m uvicorn aktar_api:app --host 0.0.0.0 --port 8000
+.venv/bin/python serve.py 8000          # IPv4 + IPv6 (önerilen)
+.venv/bin/python -m uvicorn aktar_api:app --host 0.0.0.0 --port 8000   # yalnızca IPv4
 ```
+
+`serve.py` hem `0.0.0.0` hem `[::]` üzerinde dinler. Sandbox ve container ortamlarında
+`localhost` hem `127.0.0.1` hem `::1` adresine çözülür; yalnızca IPv4'e bağlı bir sunucuya
+IPv6 öncelikli bir istemci (ör. preview/proxy tüneli) bağlanamaz ve tarayıcıya 404/502 görünür.
 
 * Swagger UI: `http://localhost:8000/docs`
 * OpenAPI: `http://localhost:8000/openapi.json`
 * Kontrol paneli: `http://localhost:8000/`
+* Panel teşhisi: `http://localhost:8000/diagnostics` (origin, sürüm, son istekler)
 
 ## Veri modelleri
 
@@ -92,6 +98,7 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 | `POST /proxy/{url}/validate` · `POST /proxy/health-check` | Tek proxy / tüm havuz sağlık kontrolü |
 | `POST /proxy/{url}/toggle` · `PATCH /proxy/settings` | Etkinlik, rotasyon stratejisi, doğrudan bağlantı izni |
 | `GET /health` · `GET /sources` | Sağlık durumu ve kaynak listesi |
+| `GET /diagnostics` | Panel bağlantı teşhisi: origin, sürüm ve son istekler |
 
 Önceki sürüm uçları geriye dönük uyum için korunmuştur:
 `GET /api/info`, `POST /api/cv-dosya-yukle`, `POST /api/ilanlari-senkronize-et`,
@@ -234,7 +241,8 @@ uçtan uca API + onay akışı.
 ## Klasör düzeni
 
 ```
-aktar_api.py         FastAPI uygulaması (router'lar, /docs, /openapi.json)
+aktar_api.py         FastAPI uygulaması (router'lar, /docs, /openapi.json, /diagnostics)
+serve.py             Dual-stack (IPv4 + IPv6) başlatıcı
 api/routers/         jobs, analysis, automation, tailoring, approval, logs, base_cv, system, legacy
 config.py            Ortam değişkeni ayarları
 models.py            Pydantic sözleşmesi (varlıklar + istek/yanıt gövdeleri)

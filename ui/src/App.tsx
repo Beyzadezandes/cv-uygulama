@@ -6,7 +6,7 @@ import Approval from './components/Approval'
 import ProxySettings from './components/ProxySettings'
 import Automation from './components/Automation'
 import { Alert, Badge, Spinner } from './components/ui'
-import { api } from './services/api'
+import { api, API_BASE } from './services/api'
 import {
   MOCK_APPLICATION,
   MOCK_APPLICATIONS,
@@ -40,6 +40,9 @@ const NAV: { key: SectionKey; label: string; hint: string }[] = [
 
 export default function App() {
   const [section, setSection] = useState<SectionKey>('jobs')
+  /** Panelin açıldığı origin (API teşhisi ve "yeni sekmede aç" bağlantısı için). */
+  const panelOrigin =
+    typeof window !== 'undefined' ? window.location.origin : ''
   const [theme, setTheme] = useState<'light' | 'dark'>(
     () => (localStorage.getItem('jobmatch-theme') as 'light' | 'dark') ?? 'light',
   )
@@ -53,6 +56,7 @@ export default function App() {
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [proxy, setProxy] = useState<ProxyOverview>(MOCK_PROXY)
   const [logs, setLogs] = useState<DispatchLogView[]>(MOCK_LOGS)
+  const [buildId, setBuildId] = useState('')
 
   const [selectedJobId, setSelectedJobId] = useState<string | null>(MOCK_JOBS_LIST[0]?.id ?? null)
   const [application, setApplication] = useState<TailoredApplication | null>(MOCK_APPLICATION)
@@ -90,6 +94,14 @@ export default function App() {
       setError(err instanceof Error ? err.message : 'Backend’e ulaşılamadı.')
     } finally {
       setLoading(false)
+    }
+
+    // Sürüm/teşhis bilgisi hata durumunda da alınmaya çalışılır.
+    try {
+      const diag = await api.diagnostics()
+      setBuildId(diag.build_id.slice(0, 19))
+    } catch {
+      /* teşhis uçsu da erişilemez olabilir */
     }
   }, [])
 
@@ -181,6 +193,12 @@ export default function App() {
             </Badge>
           </div>
           <div className="row-tight">
+            <Badge tone={offline ? 'danger' : 'success'}>
+              API {offline ? 'bağlantısız' : 'bağlı'}
+            </Badge>
+            {buildId && <Badge>sürüm {buildId}</Badge>}
+          </div>
+          <div className="row-tight">
             <a className="btn btn-sm btn-ghost" href="/docs" target="_blank" rel="noreferrer">
               Swagger
             </a>
@@ -208,6 +226,18 @@ export default function App() {
             <Alert kind="warning">
               Backend’e ulaşılamadı ({error}). Mock veriyle çalışılıyor; servis katmanı aynı
               sözleşmeyi kullanır.
+              <div className="row-tight" style={{ marginTop: 8 }}>
+                <span className="small">
+                  Panel adresi: <span className="mono">{panelOrigin}</span> · API tabanı:{' '}
+                  <span className="mono">{API_BASE || '(aynı origin)'}</span>
+                </span>
+                <button className="btn btn-sm" type="button" onClick={() => void loadAll()}>
+                  Yeniden Dene
+                </button>
+                <a className="btn btn-sm btn-ghost" href={panelOrigin} target="_blank" rel="noreferrer">
+                  Paneli Yeni Sekmede Aç
+                </a>
+              </div>
             </Alert>
           </div>
         )}

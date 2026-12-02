@@ -14,11 +14,13 @@ Arayüz: `/` (kontrol paneli), `/ui` alternatifi.
 """
 from __future__ import annotations
 
+import os
+from collections import deque
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Deque, Dict, List
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -35,10 +37,14 @@ from api.routers import (
     system,
     tailoring,
 )
+from utils import utc_now
 
 BASE_DIR = Path(__file__).resolve().parent
 UI_DIST = BASE_DIR / "ui" / "dist"
 TEMPLATE_HTML = BASE_DIR / "templates" / "index.html"
+
+#: Panelin hangi sürümde olduğunu gösteren kimlik (build/derleme etiketi).
+BUILD_ID = os.environ.get("JOB_MATCH_BUILD_ID") or utc_now()
 
 DESCRIPTION = """
 **JobMatch & ATS Otomasyon** – Kariyer.net, LinkedIn, İŞKUR, Kariyer Kapısı ve İşin Olsun
@@ -57,6 +63,9 @@ kullanıcı onayı sonrası gerçekleştiren uçtan uca otomasyon API'si.
 
 def create_app() -> FastAPI:
     settings = get_settings()
+
+    #: Son gelen isteklerin kaydı (panel bağlantı teşhisi için).
+    request_log: Deque[Dict[str, Any]] = deque(maxlen=50)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -101,6 +110,24 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.middleware("http")
+    async def _record_requests(request: Request, call_next):
+        """Gelen istekleri kısa bir halka tamponunda tutar (teşhis amacı)."""
+        response = await call_next(request)
+        request_log.append(
+            {
+                "at": utc_now(),
+                "method": request.method,
+                "path": request.url.path,
+                "status": response.status_code,
+                "host": request.headers.get("host", ""),
+                "origin": request.headers.get("origin", ""),
+                "forwarded_host": request.headers.get("x-forwarded-host", ""),
+                "user_agent": request.headers.get("user-agent", "")[:120],
+            }
+        )
+        return response
+
     app.include_router(jobs.router)
     app.include_router(analysis.router)
     app.include_router(tailoring.router)
@@ -128,8 +155,19 @@ def create_app() -> FastAPI:
             app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
 
         @app.get("/", include_in_schema=False)
+        @app.head("/", include_in_schema=False)
         def panel() -> Any:
-            return FileResponse(str(UI_DIST / "index.html"))
+            # Panel belgesi asla önbelleklenmez: tarayıcı bayat bir sürümü
+            # göstermesin (eski JS, yeni API sözleşmesini çağırmasın).
+            return FileResponse(
+                str(UI_DIST / "index.html"),
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                    "Pragma": "no-cache",
+                    "Expires": "0",
+                    "X-JobMatch-Build": BUILD_ID,
+                },
+            )
 
         @app.get("/ui", include_in_schema=False)
         def panel_ui() -> Any:
@@ -140,7 +178,10 @@ def create_app() -> FastAPI:
         @app.get("/", include_in_schema=False)
         def panel_fallback() -> Any:
             if TEMPLATE_HTML.exists():
-                return FileResponse(str(TEMPLATE_HTML))
+                return FileResponse(
+                    str(TEMPLATE_HTML),
+                    headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+                )
             return JSONResponse(
                 {
                     "service": "JobMatch AI API",
@@ -152,6 +193,20 @@ def create_app() -> FastAPI:
         @app.get("/ui", include_in_schema=False)
         def panel_ui_fallback() -> Any:
             return RedirectResponse(url="/")
+
+    @app.get("/diagnostics", include_in_schema=False, summary="Panel bağlantı teşhisi")
+    def diagnostics(request: Request) -> Dict[str, Any]:
+        """Panelin hangi origin'de açıldığını ve isteklerin ulaşıp ulaşmadığını gösterir."""
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+        return {
+            "build_id": BUILD_ID,
+            "origin": str(request.base_url).rstrip("/"),
+            "host": host,
+            "api_base": "",
+            "request_count": len(request_log),
+            "recent_requests": list(reversed(request_log))[:15],
+            "server_time": utc_now(),
+        }
 
     @app.get("/favicon.ico", include_in_schema=False)
     def favicon() -> Any:

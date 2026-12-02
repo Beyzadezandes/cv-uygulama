@@ -392,6 +392,29 @@ export interface DispatchPackage {
   files: { name: string; content: string; mime: string }[]
 }
 
+// --- Bağlantı teşhisi --------------------------------------------------- //
+
+export interface DiagnosticsRequest {
+  at: string
+  method: string
+  path: string
+  status: number
+  host: string
+  origin: string
+  forwarded_host: string
+  user_agent: string
+}
+
+export interface Diagnostics {
+  build_id: string
+  origin: string
+  host: string
+  api_base: string
+  request_count: number
+  recent_requests: DiagnosticsRequest[]
+  server_time: string
+}
+
 // --- Otomasyon: CV'ye uygunluğa göre ilan seçimi -------------------------- //
 
 export type SelectionVerdict = 'selected' | 'review' | 'rejected'

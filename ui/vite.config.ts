@@ -18,6 +18,11 @@ const API_PATHS = [
   '/outbox',
   '/seed',
   '/api',
+  // Otomasyon: ilan seçimi ve otomatik toplama
+  '/select-jobs',
+  '/selections',
+  '/auto-collect',
+  '/diagnostics',
 ]
 
 export default defineConfig({
