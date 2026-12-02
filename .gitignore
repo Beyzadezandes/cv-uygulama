@@ -2,3 +2,15 @@
 .venv/
 __pycache__/
 *.pyc
+*.db
+*.db-wal
+*.db-shm
+data/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Arayüz (React + TypeScript)
+ui/node_modules/
+ui/dist/
+ui/*.tsbuildinfo

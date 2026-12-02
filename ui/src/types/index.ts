@@ -1,0 +1,364 @@
+/**
+ * Backend sözleşmesiyle birebir eşleşen TypeScript tipleri.
+ * Kaynak: `models.py` (Pydantic) / `openapi.json`.
+ */
+
+export type JobStatus =
+  | 'new'
+  | 'analyzed'
+  | 'tailored'
+  | 'approved'
+  | 'submitted'
+  | 'skipped'
+  | 'error'
+
+export type RecommendedAction = 'strong_apply' | 'tailor_and_review' | 'skip'
+
+export type ApprovalStatus = 'pending' | 'approved' | 'rejected'
+
+export type DispatchChannel = 'email' | 'ats_api' | 'manual_portal'
+
+export type DeliveryStatus = 'queued' | 'sent' | 'failed'
+
+export type ProviderChoice = 'auto' | 'crowdai' | 'local'
+
+export interface ContactInfo {
+  email: string
+  phone: string
+  location: string
+  linkedin: string
+  github: string
+  website: string
+}
+
+export interface EducationItem {
+  institution: string
+  degree: string
+  field: string
+  start_date: string
+  end_date: string
+  description: string
+}
+
+export interface ExperienceItem {
+  id: string
+  company: string
+  title: string
+  start_date: string
+  end_date: string
+  location: string
+  bullets: string[]
+}
+
+export interface ProjectItem {
+  id: string
+  name: string
+  role: string
+  period: string
+  link: string
+  bullets: string[]
+}
+
+export interface CertificationItem {
+  name: string
+  issuer: string
+  date: string
+}
+
+export interface LanguageItem {
+  name: string
+  level: string
+}
+
+export interface BaseCV {
+  id: string
+  full_name: string
+  contact_info: ContactInfo
+  summary: string
+  education: EducationItem[]
+  experience: ExperienceItem[]
+  projects: ProjectItem[]
+  skills: string[]
+  certifications: CertificationItem[]
+  languages: LanguageItem[]
+  raw_text: string
+  is_reference: boolean
+  is_demo: boolean
+  updated_at: string
+}
+
+export interface ApplyLink {
+  apply_url: string
+  canonical_url: string
+  source: string
+  external_id: string
+  is_direct: boolean
+  search_fallback_url: string
+  tracking: Record<string, string>
+  instructions: string
+}
+
+export interface AnalysisSummary {
+  id: string
+  match_score: number
+  matched_skills: string[]
+  gap_skills: string[]
+  fit_summary: string
+  recommended_action: RecommendedAction
+  provider: string
+  created_at: string
+}
+
+export interface SkillEvidence {
+  skill: string
+  source: 'base_cv' | 'job'
+  excerpt: string
+}
+
+export interface JobAnalysis {
+  id: string
+  job_id: string
+  match_score: number
+  matched_skills: string[]
+  gap_skills: string[]
+  fit_summary: string
+  recommended_action: RecommendedAction
+  created_at: string
+  provider: string
+  model: string
+  evidence: SkillEvidence[]
+  unverified_claims: string[]
+  integrity_notes: string[]
+}
+
+export interface JobPosting {
+  id: string
+  source: string
+  external_id: string
+  title: string
+  company: string
+  location: string
+  employment_type: string
+  description: string
+  apply_url: string
+  content_hash: string
+  status: JobStatus
+  query: string
+  is_demo: boolean
+  created_at: string
+}
+
+export interface JobPostingView extends JobPosting {
+  analysis: AnalysisSummary | null
+  application_id: string | null
+  approval_status: ApprovalStatus | null
+  apply: ApplyLink | null
+}
+
+export interface JobDetail {
+  job: JobPostingView
+  analysis: JobAnalysis | null
+  application: TailoredApplication | null
+}
+
+export interface TailoredExperience {
+  source_id: string
+  company: string
+  title: string
+  start_date: string
+  end_date: string
+  location: string
+  bullets: string[]
+}
+
+export interface TailoredProject {
+  source_id: string
+  name: string
+  role: string
+  period: string
+  link: string
+  bullets: string[]
+}
+
+export interface TailoredCVStructured {
+  headline: string
+  summary: string
+  experience: TailoredExperience[]
+  projects: TailoredProject[]
+  education: EducationItem[]
+  skills: string[]
+  certifications: CertificationItem[]
+  languages: LanguageItem[]
+}
+
+export interface GroundingNote {
+  claim: string
+  source_section:
+    | 'summary'
+    | 'experience'
+    | 'projects'
+    | 'skills'
+    | 'education'
+    | 'certifications'
+    | 'languages'
+    | 'cover_letter'
+  source_ref: string
+  source_excerpt: string
+  method: 'verbatim' | 'reordered' | 'rephrased' | 'derived_from_base_cv'
+}
+
+export interface IntegrityReport {
+  verified: boolean
+  dropped_claims: string[]
+  replaced_with_base: string[]
+  notes: string[]
+  checked_at: string
+}
+
+export interface TailoredApplication {
+  id: string
+  job_id: string
+  tailored_cv_text: string
+  tailored_cv_structured: TailoredCVStructured
+  cover_letter: string
+  grounding_audit: GroundingNote[]
+  approval_status: ApprovalStatus
+  approved_at: string | null
+  content_fingerprint: string | null
+  provider: string
+  model: string
+  integrity: IntegrityReport
+  created_at: string
+  updated_at: string
+}
+
+export interface ApplicationView extends TailoredApplication {
+  job_title: string
+  job_company: string
+  job_source: string
+  apply_url: string
+  match_score: number | null
+}
+
+export interface DispatchLog {
+  id: string
+  application_id: string
+  channel: DispatchChannel
+  recipient_or_endpoint: string
+  delivery_status: DeliveryStatus
+  response_payload: Record<string, unknown>
+  message_id: string
+  dispatched_at: string
+}
+
+export interface DispatchLogView extends DispatchLog {
+  job_title: string
+  job_company: string
+  application_approval_status: ApprovalStatus | null
+}
+
+export interface ScrapeRun {
+  id: string
+  started_at: string
+  finished_at: string
+  mode: 'live' | 'seed' | 'mixed'
+  sources: string[]
+  query: string
+  location: string
+  requested: number
+  fetched: number
+  inserted: number
+  duplicates: number
+  errors: string[]
+  status: 'ok' | 'partial' | 'failed'
+}
+
+export interface ScrapeResponse {
+  run: ScrapeRun
+  jobs: JobPostingView[]
+  analyses: JobAnalysis[]
+}
+
+export interface AnalyzeResponse {
+  analyses: JobAnalysis[]
+  skipped: string[]
+}
+
+export interface ApproveDispatchResponse {
+  application: TailoredApplication
+  dispatch_log: DispatchLog | null
+  message: string
+}
+
+export interface ProxyState {
+  url: string
+  enabled: boolean
+  healthy: boolean
+  success_count: number
+  failure_count: number
+  consecutive_failures: number
+  avg_latency_ms: number | null
+  cooldown_until: number
+  last_checked_at: string | null
+  last_error: string
+}
+
+export interface ScraperSettings {
+  live_enabled: boolean
+  sources: string[]
+  enable_linkedin: boolean
+  min_delay_seconds: number
+  max_delay_seconds: number
+  max_retries: number
+  timeout_seconds: number
+  backoff_base_seconds: number
+  detail_fetch_limit: number
+  proxy_urls: string[]
+}
+
+export interface ProxyOverview {
+  proxies: ProxyState[]
+  settings: ScraperSettings
+  live_allowed_sources: string[]
+}
+
+export interface SourceInfo {
+  key: string
+  display_name: string
+  search_url: string
+  enabled_by_default: boolean
+  live_allowed: boolean
+}
+
+export interface HealthStatus {
+  status: string
+  crowdai: {
+    configured: boolean
+    base_url: string
+    model: string
+    fallback: string
+  }
+  database: string
+  live_scraping: boolean
+  email_mode: string
+}
+
+export interface ScraperLogEntry {
+  timestamp: string
+  source: string
+  level: 'info' | 'warning' | 'error'
+  message: string
+  url: string
+  proxy: string
+  status_code: number | null
+  attempt: number
+  duration_ms: number | null
+}
+
+export interface DispatchPackage {
+  apply_url: string
+  source: string
+  instructions: string
+  sections: { label: string; key: string; content: string }[]
+  files: { name: string; content: string; mime: string }[]
+}

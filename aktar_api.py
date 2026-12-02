@@ -1,325 +1,165 @@
-import io
-import os
+#!/usr/bin/env python3
+"""JobMatch & ATS Otomasyon API'si.
+
+Uçlar:
+* `POST /scrape`            – kaynaklardan ilan çeker, tekilleştirir
+* `POST /analyze`           – CrowdAI (yoksa yerel motor) ile eşleştirme analizi
+* `POST /tailor`            – Ana CV temelinde ilana özel ATS CV + kapak yazısı
+* `POST /approve-dispatch`  – insan onayı ve e-posta/ATS/manual portal aktarımı
+* `GET  /logs`              – aktarım logları
+* `GET  /docs`              – Swagger UI
+* `GET  /openapi.json`      – OpenAPI sözleşmesi
+
+Arayüz: `/` (kontrol paneli), `/ui` alternatifi.
+"""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict
 
-from docx import Document
-from dotenv import load_dotenv
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse
-from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field
-from pypdf import PdfReader
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 
-load_dotenv()
+from api.dependencies import get_settings, get_storage
+from api.routers import analysis, approval, base_cv, jobs, legacy, logs, system, tailoring
 
 BASE_DIR = Path(__file__).resolve().parent
-TEMPLATES_DIR = BASE_DIR / "templates"
-TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
+UI_DIST = BASE_DIR / "ui" / "dist"
+TEMPLATE_HTML = BASE_DIR / "templates" / "index.html"
 
-app = FastAPI(title="JobMatch AI API", version="1.0.0")
-templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+DESCRIPTION = """
+**JobMatch & ATS Otomasyon** – Kariyer.net, LinkedIn, İŞKUR, Kariyer Kapısı ve İşin Olsun
+kaynaklarından ilan toplayan; CrowdAI ile eşleştirme analizi yapan; **değişmez Referans Ana CV**
+temelinde ilana özel ATS uyumlu özgeçmiş ve kapak yazısı üreten; dış gönderimi yalnızca
+kullanıcı onayı sonrası gerçekleştiren uçtan uca otomasyon API'si.
 
-# Bellekte tutulan son ilan listesi (Supabase yoksa veya yanıt dönmezse yedek olarak kullanılır)
-_SON_ILANLAR: List[Dict[str, Any]] = []
-
-
-# --- Pydantic Modelleri ---
-class SenkronizeIstek(BaseModel):
-    cv_metni: str = ""
-    limit: int = Field(default=20, ge=1, le=200)
-    kaynak_tara: bool = False
-
-
-class OzelCvIstek(BaseModel):
-    cv_metni: str
-    ilan_baslik: str = ""
-    ilan_firma: str = ""
-    ilan_konum: str = ""
-    ilan_detayi: str = ""
-    ilan_metni: str = ""
+### Temel kurallar
+1. Ana CV değişmezdir; üretilen içerik yalnızca Ana CV'de gerçekten var olan deneyim,
+   proje ve becerilere dayanır.
+2. Ana CV'de bulunmayan ilan gereksinimleri `gap_skills` olarak raporlanır, uydurulmaz.
+3. Her vurgu `grounding_audit` kaydıyla Ana CV bölümüne bağlanır.
+4. Onay kutusu işaretlenmeden e-posta/ATS gönderimi yapılmaz.
+"""
 
 
-# --- Dosya Metni Çıkarma Yardımcıları ---
-def _metin_cikar_pdf(veri: bytes) -> str:
-    reader = PdfReader(io.BytesIO(veri))
-    parcalar: List[str] = []
-    for sayfa in reader.pages:
-        metin = sayfa.extract_text() or ""
-        if metin.strip():
-            parcalar.append(metin.strip())
-    return "\n\n".join(parcalar)
+def create_app() -> FastAPI:
+    settings = get_settings()
 
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        # Veritabanını hazırlar ve (varsa) demo veriyi yükler.
+        get_storage()
+        yield
 
-def _metin_cikar_docx(veri: bytes) -> str:
-    doc = Document(io.BytesIO(veri))
-    satirlar: List[str] = []
-    for p in doc.paragraphs:
-        if p.text.strip():
-            satirlar.append(p.text.strip())
-    for tablo in doc.tables:
-        for satir in tablo.rows:
-            hucreler = [h.text.strip() for h in satir.cells if h.text.strip()]
-            if hucreler:
-                satirlar.append(" | ".join(hucreler))
-    return "\n".join(satirlar)
-
-
-# --- Mevcut Modüllerle Esnek Entegrasyon Yardımcıları ---
-def _supabase_ilanlari_getir(limit: int = 20) -> List[Dict[str, Any]]:
-    url = os.getenv("SUPABASE_URL", "").strip()
-    key = (
-        os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-        or os.getenv("SUPABASE_KEY", "").strip()
-        or os.getenv("SUPABASE_ANON_KEY", "").strip()
-    )
-    if not url or not key:
-        return []
-
-    try:
-        from supabase import create_client
-
-        client = create_client(url, key)
-        tablo_adi = os.getenv("SUPABASE_ILAN_TABLOSU", "ilanlar").strip() or "ilanlar"
-        res = client.table(tablo_adi).select("*").limit(limit).execute()
-        return list(res.data or [])
-    except Exception as exc:
-        print(f"[Supabase okuma uyarısı]: {exc}")
-        return []
-
-
-def _scraper_calistir(limit: int = 20) -> List[Dict[str, Any]]:
-    try:
-        import Scraper as scraper_mod
-
-        for fn_name in (
-            "ilanlari_topla_ve_kaydet",
-            "ilanlari_cek_ve_kaydet",
-            "ilanlari_topla",
-            "ilanlari_cek",
-            "main",
-        ):
-            fn = getattr(scraper_mod, fn_name, None)
-            if callable(fn):
-                sonuc = fn(limit) if fn.__code__.co_argcount >= 1 else fn()
-                if isinstance(sonuc, list):
-                    return sonuc
-                if isinstance(sonuc, dict) and isinstance(sonuc.get("ilanlar"), list):
-                    return sonuc["ilanlar"]
-    except Exception as exc:
-        print(f"[Scraper uyarısı]: {exc}")
-    return []
-
-
-def _ilan_normalize_et(ham: Dict[str, Any], cv_metni: str) -> Dict[str, Any]:
-    baslik = (
-        ham.get("baslik")
-        or ham.get("title")
-        or ham.get("ilan_baslik")
-        or "İlan Başlığı Belirtilmemiş"
-    )
-    firma = (
-        ham.get("firma")
-        or ham.get("company")
-        or ham.get("sirket")
-        or ham.get("ilan_firma")
-        or "Belirtilmemiş"
-    )
-    konum = (
-        ham.get("konum")
-        or ham.get("location")
-        or ham.get("sehir")
-        or ham.get("ilan_konum")
-        or "Türkiye"
-    )
-    detay = (
-        ham.get("detay")
-        or ham.get("aciklama")
-        or ham.get("description")
-        or ham.get("ilan_detayi")
-        or ham.get("ilan_metni")
-        or ""
-    )
-    url_val = ham.get("url") or ham.get("link") or ham.get("ilan_url") or ""
-
-    puan: Optional[Any] = ham.get("puan") or ham.get("skor") or ham.get("score")
-    if cv_metni.strip():
-        try:
-            import matcher_cv
-
-            for fn_name in ("ilan_puanla", "puan_hesapla", "eslestir", "skorla"):
-                fn = getattr(matcher_cv, fn_name, None)
-                if callable(fn):
-                    hesaplanan = fn(cv_metni, ham)
-                    if isinstance(hesaplanan, dict):
-                        puan = hesaplanan.get("puan", hesaplanan.get("skor", puan))
-                        detay = hesaplanan.get("gerekce") or hesaplanan.get("detay") or detay
-                    elif hesaplanan is not None:
-                        puan = hesaplanan
-                    break
-        except Exception:
-            pass
-
-        if puan is None:
-            cv_kelimeler = {w.lower() for w in cv_metni.split() if len(w) > 3}
-            ilan_metin = f"{baslik} {firma} {konum} {detay}".lower()
-            eslesen = sum(1 for k in cv_kelimeler if k in ilan_metin)
-            puan = min(99, max(20, 45 + eslesen * 5))
-    elif puan is None:
-        puan = 50
-
-    return {
-        "baslik": str(baslik),
-        "firma": str(firma),
-        "konum": str(konum),
-        "detay": str(detay),
-        "url": str(url_val),
-        "puan": puan,
-    }
-
-
-def _ozel_cv_uret(istek: OzelCvIstek) -> str:
-    ilan_icerik = istek.ilan_detayi.strip() or istek.ilan_metni.strip() or istek.ilan_baslik.strip()
-
-    try:
-        import cv_analyzer
-
-        for fn_name in ("ilana_ozel_cv_olustur", "ozel_cv_uret", "cv_uyarla", "analiz_ve_cv_uret"):
-            fn = getattr(cv_analyzer, fn_name, None)
-            if callable(fn):
-                try:
-                    sonuc = fn(
-                        cv_metni=istek.cv_metni,
-                        ilan_baslik=istek.ilan_baslik,
-                        ilan_firma=istek.ilan_firma,
-                        ilan_konum=istek.ilan_konum,
-                        ilan_detayi=ilan_icerik,
-                    )
-                except TypeError:
-                    sonuc = fn(istek.cv_metni, ilan_icerik)
-
-                if isinstance(sonuc, dict):
-                    metin = (
-                        sonuc.get("ozel_cv")
-                        or sonuc.get("ozel_cv_metni")
-                        or sonuc.get("cv_metni")
-                        or sonuc.get("cv")
-                        or sonuc.get("icerik")
-                    )
-                    if metin:
-                        return str(metin)
-                elif isinstance(sonuc, str) and sonuc.strip():
-                    return sonuc.strip()
-    except Exception as exc:
-        print(f"[cv_analyzer uyarısı]: {exc}")
-
-    return (
-        f"HEDEF POZİSYON: {istek.ilan_baslik or 'Belirtilmemiş'}\n"
-        f"KURUM / KONUM: {istek.ilan_firma or 'Belirtilmemiş'} | {istek.ilan_konum or 'Belirtilmemiş'}\n"
-        f"{'=' * 56}\n\n"
-        f"ÖZET & HEDEF UYUMU\n"
-        f"{istek.ilan_baslik or 'İlgili pozisyon'} gereksinimlerine odaklanarak hazırlanan özgeçmiş taslağı.\n\n"
-        f"İLAN DETAYI / ÖNE ÇIKAN BEKLENTİLER\n"
-        f"{ilan_icerik or 'İlan detayı belirtilmedi.'}\n\n"
-        f"ADAY ÖZGEÇMİŞ İÇERİĞİ\n"
-        f"{istek.cv_metni.strip()}\n"
+    app = FastAPI(
+        title="JobMatch & ATS Otomasyon API",
+        description=DESCRIPTION,
+        version="2.0.0",
+        contact={"name": "JobMatch"},
+        license_info={"name": "MIT"},
+        lifespan=lifespan,
+        openapi_tags=[
+            {"name": "jobs", "description": "İlan akışı: çekim, listeleme, detay"},
+            {"name": "analysis", "description": "CrowdAI eşleştirme analizi"},
+            {"name": "tailoring", "description": "İlana özel ATS CV ve kapak yazısı"},
+            {"name": "approval", "description": "Onay ve aktarım (e-posta / ATS / manuel portal)"},
+            {"name": "logs", "description": "Aktarım ve scraper logları"},
+            {"name": "base-cv", "description": "Değişmez Referans Ana CV"},
+            {"name": "system", "description": "Sağlık durumu, proxy havuzu, kaynaklar"},
+            {"name": "legacy", "description": "Önceki sürüm uçlarıyla uyum"},
+        ],
     )
 
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_allow_origins) or ["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
-# --- Endpoint'ler ---
-@app.get("/", response_class=HTMLResponse)
-async def ana_sayfa(request: Request):
-    index_dosya = TEMPLATES_DIR / "index.html"
-    if not index_dosya.exists():
-        raise HTTPException(status_code=404, detail="templates/index.html bulunamadı.")
-    return templates.TemplateResponse(request, "index.html", {"request": request})
+    app.include_router(jobs.router)
+    app.include_router(analysis.router)
+    app.include_router(tailoring.router)
+    app.include_router(approval.router)
+    app.include_router(logs.router)
+    app.include_router(base_cv.router)
+    app.include_router(system.router)
+    app.include_router(legacy.router)
 
+    @app.get("/api", include_in_schema=False)
+    def api_root() -> Dict[str, Any]:
+        return {
+            "service": "JobMatch AI API",
+            "version": "2.0.0",
+            "docs": "/docs",
+            "openapi": "/openapi.json",
+            "ui": "/ui",
+        }
 
-@app.post("/api/cv-dosya-yukle")
-async def cv_dosya_yukle(dosya: UploadFile = File(...)):
-    ad = (dosya.filename or "").lower()
-    veri = await dosya.read()
-    if not veri:
-        raise HTTPException(status_code=400, detail="Yüklenen dosya boş.")
+    # --- Arayüz -------------------------------------------------------- #
+    if UI_DIST.exists():
+        assets = UI_DIST / "assets"
+        if assets.exists():
+            app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
 
-    try:
-        if ad.endswith(".pdf"):
-            metin = _metin_cikar_pdf(veri)
-        elif ad.endswith(".docx"):
-            metin = _metin_cikar_docx(veri)
-        elif ad.endswith((".txt", ".md", ".csv", ".json")):
-            metin = veri.decode("utf-8", errors="replace")
-        else:
-            raise HTTPException(
-                status_code=400,
-                detail="Desteklenmeyen dosya türü. Lütfen .pdf, .docx, .txt, .md, .csv veya .json yükle.",
+        @app.get("/", include_in_schema=False)
+        def panel() -> Any:
+            return FileResponse(str(UI_DIST / "index.html"))
+
+        @app.get("/ui", include_in_schema=False)
+        def panel_ui() -> Any:
+            return RedirectResponse(url="/")
+
+    else:
+
+        @app.get("/", include_in_schema=False)
+        def panel_fallback() -> Any:
+            if TEMPLATE_HTML.exists():
+                return FileResponse(str(TEMPLATE_HTML))
+            return JSONResponse(
+                {
+                    "service": "JobMatch AI API",
+                    "message": "Arayüz derlenmemiş; şablon dosyası kullanılıyor.",
+                    "docs": "/docs",
+                }
             )
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=400, detail=f"Dosya metni okunamadı: {exc}")
 
-    metin = metin.strip()
-    if not metin:
-        raise HTTPException(
-            status_code=400,
-            detail="Dosyadan metin çıkarılamadı (PDF taranmış görsel olabilir).",
-        )
+        @app.get("/ui", include_in_schema=False)
+        def panel_ui_fallback() -> Any:
+            return RedirectResponse(url="/")
 
-    return {"dosya_adi": dosya.filename, "cv_metni": metin}
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon() -> Any:
+        icon = UI_DIST / "favicon.ico"
+        if icon.exists():
+            return FileResponse(str(icon))
+        return JSONResponse(status_code=204, content=None)
+
+    return app
 
 
-@app.post("/api/ilanlari-senkronize-et")
-async def ilanlari_senkronize_et(istek: SenkronizeIstek):
-    global _SON_ILANLAR
 
-    ham_ilanlar: List[Dict[str, Any]] = []
+app = create_app()
 
-    if istek.kaynak_tara:
-        ham_ilanlar = _scraper_calistir(istek.limit)
 
-    if not ham_ilanlar:
-        ham_ilanlar = _supabase_ilanlari_getir(istek.limit)
+def main() -> int:
+    """`python aktar_api.py` ile yerel sunucu başlatır."""
+    import uvicorn
 
-    if not ham_ilanlar and _SON_ILANLAR:
-        ham_ilanlar = _SON_ILANLAR[: istek.limit]
-
-    if not ham_ilanlar:
-        ham_ilanlar = [
-            {
-                "baslik": "Bilgisayar Programcısı / Backend Geliştirici",
-                "firma": "Örnek Teknoloji A.Ş.",
-                "konum": "Elazığ / Hibrit",
-                "detay": "Python, FastAPI, SQL ve web servis geliştirme deneyimi.",
-                "url": "",
-            },
-            {
-                "baslik": "Bilgi İşlem / Teknik Destek Uzmanı",
-                "firma": "Anadolu Bilişim Ltd.",
-                "konum": "Tokat / Tam Zamanlı",
-                "detay": "Ağ altyapısı, donanım bakımı, Linux/Windows sistem desteği ve raporlama.",
-                "url": "",
-            },
-        ]
-
-    islenen = [_ilan_normalize_et(item, istek.cv_metni) for item in ham_ilanlar[: istek.limit]]
-    islenen.sort(
-        key=lambda x: x["puan"] if isinstance(x["puan"], (int, float)) else -1,
-        reverse=True,
+    settings = get_settings()
+    uvicorn.run(
+        "aktar_api:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=settings.app_env == "development",
+        log_level="info",
     )
-    _SON_ILANLAR = islenen
-
-    return {"toplam": len(islenen), "ilanlar": islenen}
+    return 0
 
 
-@app.post("/api/ilana-ozel-cv")
-async def ilana_ozel_cv(istek: OzelCvIstek):
-    if not istek.cv_metni.strip():
-        raise HTTPException(status_code=400, detail="CV metni boş olamaz.")
-
-    ozel_metin = _ozel_cv_uret(istek)
-    return {
-        "ilan_baslik": istek.ilan_baslik,
-        "ilan_firma": istek.ilan_firma,
-        "ozel_cv": ozel_metin,
-    }
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
