@@ -1,0 +1,419 @@
+﻿<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>JobMatch AI – İlan & CV Paneli</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <style>
+    body {
+      background: radial-gradient(circle at top left, #1e1b4b, #090d16 55%, #05070d);
+      color: #eef2ff;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+    }
+    .glass {
+      background: rgba(17, 22, 38, 0.72);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .neon-btn {
+      background: linear-gradient(135deg, #7c3aed, #06b6d4);
+    }
+    .neon-btn:hover {
+      filter: brightness(1.08);
+    }
+    .cv-sheet {
+      background: #ffffff;
+      color: #0f172a;
+      border-top: 6px solid #2563eb;
+    }
+    @media print {
+      body {
+        background: #ffffff !important;
+        color: #0f172a !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      body * {
+        visibility: hidden;
+      }
+      #cvGorselKart,
+      #cvGorselKart * {
+        visibility: visible;
+      }
+      #cvGorselKart {
+        position: static !important;
+        width: 100% !important;
+        box-shadow: none !important;
+        border: none !important;
+        border-radius: 0 !important;
+        padding: 16px !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen p-6">
+  <div class="max-w-7xl mx-auto space-y-6">
+    <header class="glass rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold tracking-tight bg-gradient-to-r from-violet-400 to-cyan-300 bg-clip-text text-transparent">
+          JobMatch AI Panel
+        </h1>
+        <p class="text-sm text-slate-400">
+          Otomatik toplanan ilanlar, uyum puanları ve ilana özel CV çıktısı
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          id="btnHizliPuanla"
+          onclick="ilanlariGetir(false)"
+          class="px-4 py-2.5 rounded-xl font-medium bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 cursor-pointer"
+        >
+          Kayıtlı İlanları Puanla
+        </button>
+        <button
+          id="btnSenkronize"
+          onclick="ilanlariGetir(true)"
+          class="neon-btn px-4 py-2.5 rounded-xl font-medium text-white shadow-lg cursor-pointer"
+        >
+          Yeni İlan Çek & Puanla
+        </button>
+      </div>
+    </header>
+
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <section class="lg:col-span-6 space-y-6">
+        <div class="glass rounded-2xl p-5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label for="cvMetni" class="block text-sm font-semibold text-cyan-300">
+              CV / Özgeçmiş Metni veya Dosyası
+            </label>
+            <div class="flex items-center gap-3">
+              <label class="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input id="otoPuanla" type="checkbox" checked class="accent-cyan-400" />
+                Yazdıkça otomatik puanla
+              </label>
+              <label
+                for="cvDosyaInput"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-500/30 cursor-pointer"
+              >
+                Dosya Yükle (.txt/.md/.json)
+              </label>
+              <input
+                id="cvDosyaInput"
+                type="file"
+                accept=".txt,.md,.json,.csv"
+                onchange="cvDosyasiYukle(event)"
+                class="hidden"
+              />
+            </div>
+          </div>
+
+          <textarea
+            id="cvMetni"
+            rows="6"
+            placeholder="Özgeçmiş metnini buraya yapıştır veya sağ üstteki 'Dosya Yükle' butonuyla .txt / .md / .json dosyası seç..."
+            class="w-full rounded-xl bg-slate-950/70 border border-slate-700/70 p-3 text-sm text-slate-100 focus:outline-none focus:border-cyan-400"
+          ></textarea>
+          <div id="durumMesaji" class="text-xs text-slate-400">Hazır.</div>
+        </div>
+
+        <div class="glass rounded-2xl p-5 space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-lg font-semibold text-slate-100">İlanlar</h2>
+            <span id="ilanSayisi" class="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-cyan-300">0 ilan</span>
+          </div>
+          <div id="ilanListesi" class="space-y-3">
+            <p class="text-sm text-slate-400">İlanlar otomatik yükleniyor...</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="lg:col-span-6">
+        <div class="glass rounded-2xl p-5 space-y-4 sticky top-6">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-lg font-semibold text-violet-300">İlana Özel CV Belgesi</h2>
+              <div id="hedefIlanBilgi" class="text-xs text-slate-400">Henüz bir ilan seçilmedi.</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                onclick="window.print()"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium bg-violet-600 hover:bg-violet-500 text-white cursor-pointer"
+              >
+                PDF / Metin Yazdır
+              </button>
+              <button
+                onclick="cvGorselIndir()"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-cyan-300 cursor-pointer"
+              >
+                PNG Görsel İndir
+              </button>
+              <button
+                onclick="cvKopyala()"
+                class="px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+              >
+                Metni Kopyala
+              </button>
+            </div>
+          </div>
+
+          <div id="cvGorselKart" class="cv-sheet rounded-xl p-6 shadow-xl space-y-4 min-h-[420px]">
+            <div class="border-b border-slate-200 pb-3 flex items-center justify-between gap-3">
+              <div>
+                <p class="text-xs font-bold uppercase tracking-wider text-blue-600">Hedef Odaklı Özgeçmiş</p>
+                <h3 id="cvKartBaslik" class="text-xl font-bold text-slate-900">İlan Seçilmedi</h3>
+                <p id="cvKartAltBaslik" class="text-xs text-slate-500">Bir ilanın altındaki "İlana Özel CV Oluştur" butonuna tıkla.</p>
+              </div>
+              <span id="cvKartRozet" class="text-xs font-semibold px-3 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+                CV Taslağı
+              </span>
+            </div>
+            <pre
+              id="ozelCvCikti"
+              class="text-xs leading-relaxed text-slate-800 whitespace-pre-wrap font-sans"
+            >İlana özel hazırlanan CV burada metin/belge düzeninde oluşturulacak.</pre>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    let mevcutIlanlar = [];
+    let puanlamaZamanlayici = null;
+    let otomatikTaramaInterval = null;
+
+    window.addEventListener("DOMContentLoaded", async () => {
+      await ilanlariGetir(false);
+      await ilanlariGetir(true);
+
+      otomatikTaramaInterval = setInterval(() => {
+        ilanlariGetir(true);
+      }, 30 * 60 * 1000);
+
+      const cvTextarea = document.getElementById("cvMetni");
+      cvTextarea.addEventListener("input", () => {
+        if (!document.getElementById("otoPuanla").checked) return;
+        clearTimeout(puanlamaZamanlayici);
+        puanlamaZamanlayici = setTimeout(() => {
+          if (cvTextarea.value.trim().length > 10 && mevcutIlanlar.length > 0) {
+            ilanlariGetir(false);
+          }
+        }, 600);
+      });
+    });
+
+    function setDurum(metin, hata = false) {
+      const el = document.getElementById("durumMesaji");
+      el.textContent = metin;
+      el.className = hata ? "text-xs text-rose-400" : "text-xs text-cyan-300";
+    }
+
+    async function cvDosyasiYukle(event) {
+      const dosya = event.target.files?.[0];
+      if (!dosya) return;
+
+      try {
+        const icerik = await dosya.text();
+        let metin = icerik;
+        if (dosya.name.toLowerCase().endsWith(".json")) {
+          const parsed = JSON.parse(icerik);
+          metin = typeof parsed === "string"
+            ? parsed
+            : (parsed.cv_metni || parsed.ozgecmis || parsed.text || JSON.stringify(parsed, null, 2));
+        }
+        document.getElementById("cvMetni").value = metin;
+        setDurum(`"${dosya.name}" dosyası yüklendi, ilanlar puanlanıyor...`);
+        await ilanlariGetir(false);
+      } catch (err) {
+        setDurum("Dosya okuma hatası: " + err.message, true);
+      } finally {
+        event.target.value = "";
+      }
+    }
+
+    async function ilanlariGetir(kaynakTara = false) {
+      const btnSenk = document.getElementById("btnSenkronize");
+      const btnPuan = document.getElementById("btnHizliPuanla");
+      const cvMetni = document.getElementById("cvMetni").value.trim();
+
+      btnSenk.disabled = true;
+      btnPuan.disabled = true;
+      if (kaynakTara) {
+        btnSenk.textContent = "Yeni İlanlar Çekiliyor...";
+        setDurum("Kaynak ilanlar otomatik taranıp puanlanıyor...");
+      } else {
+        setDurum(cvMetni ? "İlanlar CV'ye göre puanlanıyor..." : "Kayıtlı ilanlar yükleniyor...");
+      }
+
+      try {
+        const res = await fetch("/api/ilanlari-senkronize-et", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cv_metni: cvMetni,
+            limit: 20,
+            kaynak_tara: kaynakTara
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data.detail || "İlanlar alınamadı.");
+        }
+        mevcutIlanlar = data.ilanlar || [];
+        ilanlariCiz(mevcutIlanlar);
+        setDurum(`Toplam ${mevcutIlanlar.length} ilan hazır.`);
+      } catch (err) {
+        setDurum("Hata: " + err.message, true);
+      } finally {
+        btnSenk.disabled = false;
+        btnPuan.disabled = false;
+        btnSenk.textContent = "Yeni İlan Çek & Puanla";
+      }
+    }
+
+    function ilanlariCiz(ilanlar) {
+      const kapsayici = document.getElementById("ilanListesi");
+      document.getElementById("ilanSayisi").textContent = `${ilanlar.length} ilan`;
+
+      if (!ilanlar.length) {
+        kapsayici.innerHTML = `<p class="text-sm text-slate-400">Listelenecek ilan bulunamadı.</p>`;
+        return;
+      }
+
+      kapsayici.innerHTML = ilanlar.map((ilan, idx) => `
+        <div class="rounded-xl bg-slate-900/75 border border-slate-800 p-4 space-y-2.5">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <h3 class="font-semibold text-slate-100">${escapeHtml(ilan.baslik)}</h3>
+              <p class="text-xs text-slate-400">${escapeHtml(ilan.firma)} • ${escapeHtml(ilan.konum)}</p>
+            </div>
+            <span class="shrink-0 px-2.5 py-1 rounded-lg text-xs font-bold bg-violet-950 text-violet-300 border border-violet-700/40">
+              Puan: ${ilan.puan ?? "-"}
+            </span>
+          </div>
+          ${ilan.detay ? `<p class="text-xs text-slate-300">${escapeHtml(ilan.detay)}</p>` : ""}
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+            ${ilan.url ? `<a href="${escapeAttr(ilan.url)}" target="_blank" rel="noopener noreferrer" class="text-xs text-cyan-400 hover:underline">İlana Git ↗</a>` : `<span></span>`}
+            <button
+              type="button"
+              onclick="ozelCvOlustur(${idx})"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium bg-violet-600 hover:bg-violet-500 text-white cursor-pointer"
+            >
+              İlana Özel CV Oluştur
+            </button>
+          </div>
+        </div>
+      `).join("");
+    }
+
+    async function ozelCvOlustur(index) {
+      const ilan = mevcutIlanlar[index];
+      const cvMetni = document.getElementById("cvMetni").value.trim();
+
+      if (!ilan) {
+        setDurum("Seçilen ilan bulunamadı.", true);
+        return;
+      }
+      if (!cvMetni) {
+        setDurum("Önce sol üstteki CV kutusuna metin gir veya dosya yükle.", true);
+        return;
+      }
+
+      document.getElementById("hedefIlanBilgi").textContent =
+        `Hedef: ${ilan.baslik} (${ilan.firma})`;
+      document.getElementById("cvKartBaslik").textContent = ilan.baslik || "Hedef İlan";
+      document.getElementById("cvKartAltBaslik").textContent =
+        `${ilan.firma || "Firma Belirtilmemiş"} • ${ilan.konum || "Konum Belirtilmemiş"}`;
+      document.getElementById("cvKartRozet").textContent =
+        `Uyum Puanı: ${ilan.puan ?? "-"}`;
+      document.getElementById("ozelCvCikti").textContent = "İlana özel CV oluşturuluyor...";
+      setDurum(`"${ilan.baslik}" için özel CV hazırlanıyor...`);
+
+      try {
+        const res = await fetch("/api/ilana-ozel-cv", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cv_metni: cvMetni,
+            ilan_baslik: ilan.baslik || "",
+            ilan_firma: ilan.firma || "",
+            ilan_konum: ilan.konum || "",
+            ilan_detayi: ilan.detay || "",
+            ilan_metni: ilan.detay || ilan.baslik || ""
+          })
+        });
+
+        const rawText = await res.text();
+        let data = {};
+        try {
+          data = rawText ? JSON.parse(rawText) : {};
+        } catch {
+          data = { detail: rawText };
+        }
+
+        if (!res.ok) {
+          const detay = typeof data.detail === "string"
+            ? data.detail
+            : JSON.stringify(data.detail || data);
+          throw new Error(detay || `HTTP ${res.status}`);
+        }
+
+        const cvCikti =
+          data.ozel_cv ??
+          data.ozel_cv_metni ??
+          data.cv_metni ??
+          data.cv ??
+          data.icerik ??
+          (typeof data === "string" ? data : JSON.stringify(data, null, 2));
+
+        document.getElementById("ozelCvCikti").textContent = cvCikti || "Boş CV yanıtı döndü.";
+        setDurum("İlana özel CV hazır. PDF / Metin Yazdır veya PNG Görsel İndir kullanabilirsin.");
+      } catch (err) {
+        document.getElementById("ozelCvCikti").textContent = "Hata: " + err.message;
+        setDurum("Özel CV hatası: " + err.message, true);
+      }
+    }
+
+    async function cvGorselIndir() {
+      const kart = document.getElementById("cvGorselKart");
+      if (!kart || typeof html2canvas === "undefined") {
+        setDurum("Görsel oluşturucu yüklenemedi.", true);
+        return;
+      }
+      setDurum("CV görseli PNG olarak hazırlanıyor...");
+      try {
+        const canvas = await html2canvas(kart, { scale: 2, backgroundColor: "#ffffff" });
+        const link = document.createElement("a");
+        link.download = "ozel-cv.png";
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+        setDurum("CV görseli (ozel-cv.png) indirildi.");
+      } catch (err) {
+        setDurum("Görsel indirme hatası: " + err.message, true);
+      }
+    }
+
+    function cvKopyala() {
+      const metin = document.getElementById("ozelCvCikti").textContent;
+      if (!metin) return;
+      navigator.clipboard.writeText(metin);
+      setDurum("Özel CV metni panoya kopyalandı.");
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function escapeAttr(str) {
+      return escapeHtml(str).replace(/'/g, "&#39;");
+    }
+  </script>
+</body>
+</html>
