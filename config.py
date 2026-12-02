@@ -101,6 +101,10 @@ class Settings:
     proxy_health_url: str
     proxy_cooldown_seconds: int
     proxy_max_consecutive_failures: int
+    proxy_allow_direct: bool
+    proxy_rotation_strategy: str
+    proxy_persist_stats: bool
+    proxy_validate_on_add: bool
 
     # E-posta / ATS
     email_mode: str
@@ -165,6 +169,10 @@ def load_settings() -> Settings:
         proxy_health_url=_env("PROXY_HEALTH_URL", "https://example.com/"),
         proxy_cooldown_seconds=_int("PROXY_COOLDOWN_SECONDS", 120, 1),
         proxy_max_consecutive_failures=_int("PROXY_MAX_CONSECUTIVE_FAILURES", 3, 1),
+        proxy_allow_direct=_bool("PROXY_ALLOW_DIRECT", True),
+        proxy_rotation_strategy=_env("PROXY_ROTATION_STRATEGY", "random").lower(),
+        proxy_persist_stats=_bool("PROXY_PERSIST_STATS", True),
+        proxy_validate_on_add=_bool("PROXY_VALIDATE_ON_ADD", True),
         email_mode=_env("EMAIL_MODE", "outbox").lower(),
         smtp_host=_env("SMTP_HOST"),
         smtp_port=_int("SMTP_PORT", 587, 1, 65535),

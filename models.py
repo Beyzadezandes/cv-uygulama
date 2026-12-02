@@ -399,6 +399,43 @@ class ProxyState(BaseModel):
     cooldown_until: float = 0.0
     last_checked_at: Optional[str] = None
     last_error: str = ""
+    label: str = ""
+    origin: str = "manual"
+    added_at: str = ""
+    is_direct: bool = False
+    success_rate: float = 0.0
+    in_cooldown: bool = False
+
+
+class ProxyEntryRequest(BaseModel):
+    """Havuza eklenen proxy."""
+
+    url: str = Field(min_length=3, max_length=300)
+    label: str = Field(default="", max_length=80)
+    check: bool = Field(default=True, description="Eklendikten sonra sağlık kontrolü yapılsın mı?")
+
+
+class ProxySettingsUpdate(BaseModel):
+    """Havuz davranış ayarları."""
+
+    rotation_strategy: Optional[str] = Field(default=None, description="random | round_robin | least_failures")
+    allow_direct: Optional[bool] = Field(default=None, description="Doğrudan bağlantıya izin verilsin mi?")
+
+
+class ProxyStats(BaseModel):
+    """Havuz geneli toplu istatistik."""
+
+    total: int = 0
+    enabled: int = 0
+    healthy: int = 0
+    in_cooldown: int = 0
+    success_count: int = 0
+    failure_count: int = 0
+    requests: int = 0
+    success_rate: float = 0.0
+    avg_latency_ms: Optional[float] = None
+    rotations: int = 0
+    blocks: int = 0
 
 
 class ScraperSettings(BaseModel):
@@ -412,6 +449,9 @@ class ScraperSettings(BaseModel):
     backoff_base_seconds: float = Field(default=2.0, ge=0.0, le=60.0)
     detail_fetch_limit: int = Field(default=5, ge=0, le=50)
     proxy_urls: List[str] = Field(default_factory=list)
+    rotation_strategy: str = "random"
+    allow_direct: bool = True
+    persist_stats: bool = True
 
     @field_validator("sources")
     @classmethod
@@ -423,6 +463,10 @@ class ProxyOverview(BaseModel):
     proxies: List[ProxyState] = Field(default_factory=list)
     settings: ScraperSettings
     live_allowed_sources: List[str] = Field(default_factory=list)
+    stats: ProxyStats = Field(default_factory=ProxyStats)
+    rotation_strategy: str = "random"
+    allow_direct: bool = True
+    health_url: str = ""
 
 
 class CrowdAIStatus(BaseModel):

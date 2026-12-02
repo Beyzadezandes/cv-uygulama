@@ -112,6 +112,13 @@ CREATE TABLE IF NOT EXISTS dispatch_logs (
     FOREIGN KEY (application_id) REFERENCES tailored_applications(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_dispatch_app ON dispatch_logs(application_id);
+
+-- Panelden yönetilen çalışma zamanı ayarları (proxy havuzu vb.).
+CREATE TABLE IF NOT EXISTS app_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
 """
 
 _JSON_FIELDS = {
@@ -458,6 +465,43 @@ class Storage:
     def get_dispatch_log(self, log_id: str) -> Optional[DispatchLog]:
         rows = self._select("dispatch_logs", "id = ?", (log_id,))
         return DispatchLog(**rows[0]) if rows else None
+
+    # ------------------------------------------------------------------ #
+    # app_settings (panelden yönetilen çalışma zamanı ayarları)
+    # ------------------------------------------------------------------ #
+    def get_setting(self, key: str, default: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        rows = self._select("app_settings", "key = ?", (key,))
+        if not rows:
+            return dict(default or {})
+        raw = rows[0].get("value")
+        try:
+            payload = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            payload = {}
+        return payload if isinstance(payload, dict) else dict(default or {})
+
+    def set_setting(self, key: str, value: Dict[str, Any]) -> Dict[str, Any]:
+        payload = json.dumps(value, ensure_ascii=False)
+        with self._cursor() as cursor:
+            cursor.execute("SELECT 1 FROM app_settings WHERE key = ?", (key,))
+            exists = cursor.fetchone() is not None
+        if exists:
+            with self._cursor() as cursor:
+                cursor.execute(
+                    "UPDATE app_settings SET value = ?, updated_at = ? WHERE key = ?",
+                    (payload, utc_now(), key),
+                )
+        else:
+            with self._cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (key, payload, utc_now()),
+                )
+        return value
+
+    def delete_setting(self, key: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM app_settings WHERE key = ?", (key,))
 
     # ------------------------------------------------------------------ #
     # Birleşik görünümler

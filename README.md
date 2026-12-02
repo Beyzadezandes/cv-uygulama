@@ -74,7 +74,10 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 | `GET /logs` | Aktarım logları · `GET /logs/scraper` scraper logları |
 | `GET /base-cv` · `PUT /base-cv` | Referans Ana CV okuma / güncelleme |
 | `GET /jobs` · `GET /jobs/{id}` | İlan listesi ve detayı |
-| `GET /proxy` · `POST /proxy/health-check` | Proxy havuzu durumu |
+| `GET /proxy` · `GET /proxy/stats` | Proxy havuzu durumu ve toplu istatistik |
+| `POST /proxy` · `DELETE /proxy/{url}` | Havuza proxy ekleme / çıkarma (panelden yönetim) |
+| `POST /proxy/{url}/validate` · `POST /proxy/health-check` | Tek proxy / tüm havuz sağlık kontrolü |
+| `POST /proxy/{url}/toggle` · `PATCH /proxy/settings` | Etkinlik, rotasyon stratejisi, doğrudan bağlantı izni |
 | `GET /health` · `GET /sources` | Sağlık durumu ve kaynak listesi |
 
 Önceki sürüm uçları geriye dönük uyum için korunmuştur:
@@ -98,15 +101,34 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 6. **Varsayılan olarak kapalı.** Canlı çekim (`SCRAPER_LIVE_ENABLED`), LinkedIn, gerçek e-posta
    (`EMAIL_MODE=smtp`) ve özel ağ ATS uç noktaları varsayılan olarak devre dışıdır.
 
+## Proxy entegrasyonu
+
+| Yetenek | Nerede |
+|---|---|
+| Proxy ekleme / çıkarma (çalışma zamanında) | `POST /proxy`, `DELETE /proxy/{url}` · panelde "Proxy ekle" |
+| Adres normalizasyonu | `host:port`, `http://host:port`, `socks5://kullanici:sifre@host:port` |
+| Sağlık kontrolü & tek proxy doğrulama | `POST /proxy/health-check`, `POST /proxy/{url}/validate` |
+| Rotasyon stratejileri | `random`, `round_robin`, `least_failures` (`PROXY_ROTATION_STRATEGY`) |
+| 403/429 otomatik rotasyonu | Engel yanıtında proxy devre dışı bırakılır, sıradaki denemede başka proxy kullanılır |
+| Jitter + üstel backoff | `SCRAPER_MIN/MAX_DELAY_SECONDS`, `SCRAPER_BACKOFF_BASE_SECONDS` |
+| IP sızıntısı koruması | `PROXY_ALLOW_DIRECT=false` → trafik yalnızca proxy üzerinden akar |
+| Kalıcı istatistik & proxy listesi | `app_settings` tablosu (`PROXY_PERSIST_STATS=true`) |
+
+Havuzdaki proxy'ler `PROXY_URLS` ortam değişkeninden **ve** panelden eklenenlerden birleşerek
+oluşur; panelde eklenenler veritabanında saklanır ve yeniden başlatmada korunur. SOCKS proxy
+desteklenebilir ancak ayrıca `pip install httpx-socks` gerekir (yoksa doğrulamada açık hata
+mesajı verilir).
+
 ## Testler
 
 ```bash
 .venv/bin/python -m pytest tests -q
 ```
 
-62 test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
-denetimi, Ana CV bütünlüğü, grounding kayıtları, proxy rotasyonu/backoff, içerik tekilleştirme
-ve uçtan uca API + onay akışı.
+99 test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
+denetimi, Ana CV bütünlüğü, grounding kayıtları, proxy havuzu (normalizasyon, rotasyon
+stratejileri, doğrulama, kalıcılık, IP sızıntısı koruması), içerik tekilleştirme ve uçtan uca
+API + onay akışı.
 
 ## Klasör düzeni
 

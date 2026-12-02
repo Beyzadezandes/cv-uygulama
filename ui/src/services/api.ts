@@ -159,11 +159,20 @@ export const api = {
 
   // --- Proxy & scraper -------------------------------------------------- //
   proxyOverview: () => request<ProxyOverview>('/proxy'),
+  proxyStats: () => request<ProxyOverview['stats']>('/proxy/stats'),
+  addProxy: (payload: { url: string; label?: string; check?: boolean }) =>
+    request<ProxyOverview['proxies'][number]>('/proxy', { method: 'POST', body: JSON.stringify(payload) }),
+  removeProxy: (url: string) =>
+    request<{ ok: boolean; message: string }>(`/proxy/${encodeURIComponent(url)}`, { method: 'DELETE' }),
+  validateProxy: (url: string) =>
+    request<ProxyOverview['proxies'][number]>(`/proxy/${encodeURIComponent(url)}/validate`, { method: 'POST' }),
   proxyHealthCheck: () => request<ProxyOverview['proxies']>('/proxy/health-check', { method: 'POST' }),
   toggleProxy: (url: string, enabled: boolean) =>
     request<ProxyOverview['proxies'][number]>(
       `/proxy/${encodeURIComponent(url)}/toggle${query({ enabled })}`,
       { method: 'POST' },
     ),
+  updateProxySettings: (payload: { rotation_strategy?: string; allow_direct?: boolean }) =>
+    request<ProxyOverview>('/proxy/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
   outbox: () => request<{ items: { name: string; path: string; size: number }[]; email_mode: string }>('/outbox'),
 }

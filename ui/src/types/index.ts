@@ -301,6 +301,26 @@ export interface ProxyState {
   cooldown_until: number
   last_checked_at: string | null
   last_error: string
+  label: string
+  origin: string
+  added_at: string
+  is_direct: boolean
+  success_rate: number
+  in_cooldown: boolean
+}
+
+export interface ProxyStats {
+  total: number
+  enabled: number
+  healthy: number
+  in_cooldown: number
+  success_count: number
+  failure_count: number
+  requests: number
+  success_rate: number
+  avg_latency_ms: number | null
+  rotations: number
+  blocks: number
 }
 
 export interface ScraperSettings {
@@ -314,12 +334,19 @@ export interface ScraperSettings {
   backoff_base_seconds: number
   detail_fetch_limit: number
   proxy_urls: string[]
+  rotation_strategy: string
+  allow_direct: boolean
+  persist_stats: boolean
 }
 
 export interface ProxyOverview {
   proxies: ProxyState[]
   settings: ScraperSettings
   live_allowed_sources: string[]
+  stats: ProxyStats
+  rotation_strategy: string
+  allow_direct: boolean
+  health_url: string
 }
 
 export interface SourceInfo {
