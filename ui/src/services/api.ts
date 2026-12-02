@@ -1,0 +1,169 @@
+/**
+ * FastAPI servis katmanı.
+ *
+ * Tüm ağ çağrıları burada toplanır; bileşenler doğrudan `fetch` kullanmaz.
+ * Taban adres varsayılan olarak göreli ("") — üretimde FastAPI aynı origin'den
+ * hem arayüzü hem API'yi sunar, böylece tarayıcı localhost'a bağlanmaz.
+ */
+import type {
+  AnalyzeResponse,
+  ApplicationView,
+  ApproveDispatchResponse,
+  BaseCV,
+  DispatchLogView,
+  DispatchPackage,
+  HealthStatus,
+  JobDetail,
+  JobPostingView,
+  ProxyOverview,
+  ScrapeResponse,
+  SourceInfo,
+  TailoredApplication,
+} from '../types'
+
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    ...init,
+  })
+
+  const text = await response.text()
+  let payload: unknown = null
+  if (text) {
+    try {
+      payload = JSON.parse(text)
+    } catch {
+      payload = text
+    }
+  }
+
+  if (!response.ok) {
+    const detail =
+      payload && typeof payload === 'object' && 'detail' in payload
+        ? String((payload as { detail: unknown }).detail)
+        : `HTTP ${response.status}`
+    throw new ApiError(detail, response.status)
+  }
+
+  return payload as T
+}
+
+function query(params: Record<string, string | number | boolean | undefined | null>): string {
+  const search = new URLSearchParams()
+  Object.entries(params).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === '') return
+    search.append(key, String(value))
+  })
+  const qs = search.toString()
+  return qs ? `?${qs}` : ''
+}
+
+export interface JobFilter {
+  sources?: string[]
+  statuses?: string[]
+  min_score?: number
+  q?: string
+  limit?: number
+}
+
+export const api = {
+  // --- Sistem -------------------------------------------------------- //
+  health: () => request<HealthStatus>('/health'),
+  sources: () => request<{ sources: SourceInfo[]; live_enabled: boolean }>('/sources'),
+
+  // --- Referans Ana CV ------------------------------------------------ //
+  getBaseCV: () => request<BaseCV>('/base-cv'),
+  updateBaseCV: (payload: Partial<BaseCV>) =>
+    request<BaseCV>('/base-cv', { method: 'PUT', body: JSON.stringify(payload) }),
+  parseBaseCV: (text: string) =>
+    request<BaseCV>('/base-cv/parse', { method: 'POST', body: JSON.stringify({ text }) }),
+  baseCvText: () => request<{ text: string }>('/base-cv/text'),
+
+  // --- İlan akışı ----------------------------------------------------- //
+  scrape: (payload: {
+    sources?: string[]
+    query?: string
+    location?: string
+    limit?: number
+    live?: boolean
+    analyze_after?: boolean
+    provider?: string
+    min_score?: number
+  }) => request<ScrapeResponse>('/scrape', { method: 'POST', body: JSON.stringify(payload) }),
+  listJobs: (filter: JobFilter = {}) => {
+    const params = new URLSearchParams()
+    filter.sources?.forEach((s) => params.append('source', s))
+    filter.statuses?.forEach((s) => params.append('status', s))
+    if (filter.min_score !== undefined) params.append('min_score', String(filter.min_score))
+    if (filter.q) params.append('q', filter.q)
+    params.append('limit', String(filter.limit ?? 100))
+    return request<JobPostingView[]>(`/jobs?${params.toString()}`)
+  },
+  getJob: (jobId: string) => request<JobDetail>(`/jobs/${jobId}`),
+
+  // --- Analiz --------------------------------------------------------- //
+  analyze: (payload: { job_ids?: string[]; all_new?: boolean; limit?: number; provider?: string }) =>
+    request<AnalyzeResponse>('/analyze', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // --- İlana özel içerik ---------------------------------------------- //
+  tailor: (payload: { job_id: string; provider?: string; regenerate?: boolean }) =>
+    request<TailoredApplication>('/tailor', { method: 'POST', body: JSON.stringify(payload) }),
+  listApplications: (approvalStatus?: string) =>
+    request<ApplicationView[]>(`/applications${query({ approval_status: approvalStatus })}`),
+  updateApplication: (
+    applicationId: string,
+    payload: { tailored_cv_text?: string; cover_letter?: string },
+  ) =>
+    request<TailoredApplication>(`/applications/${applicationId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  dispatchPackage: (applicationId: string) =>
+    request<DispatchPackage>(`/applications/${applicationId}/dispatch-package`),
+
+  // --- Onay ve aktarım ------------------------------------------------- //
+  approveDispatch: (payload: {
+    application_id: string
+    decision?: 'approve' | 'reject'
+    approval_confirmed?: boolean
+    content_fingerprint?: string
+    dispatch?: boolean
+    channel?: 'email' | 'ats_api' | 'manual_portal'
+    recipient_or_endpoint?: string
+    subject?: string
+    body?: string
+    attach_cv?: boolean
+    note?: string
+  }) =>
+    request<ApproveDispatchResponse>('/approve-dispatch', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // --- Loglar ---------------------------------------------------------- //
+  logs: (params: { application_id?: string; channel?: string; delivery_status?: string; limit?: number } = {}) =>
+    request<DispatchLogView[]>(`/logs${query(params)}`),
+  scraperLogs: (limit = 100) =>
+    request<{ logs: import('../types').ScraperLogEntry[] }>(`/logs/scraper${query({ limit })}`),
+
+  // --- Proxy & scraper -------------------------------------------------- //
+  proxyOverview: () => request<ProxyOverview>('/proxy'),
+  proxyHealthCheck: () => request<ProxyOverview['proxies']>('/proxy/health-check', { method: 'POST' }),
+  toggleProxy: (url: string, enabled: boolean) =>
+    request<ProxyOverview['proxies'][number]>(
+      `/proxy/${encodeURIComponent(url)}/toggle${query({ enabled })}`,
+      { method: 'POST' },
+    ),
+  outbox: () => request<{ items: { name: string; path: string; size: number }[]; email_mode: string }>('/outbox'),
+}

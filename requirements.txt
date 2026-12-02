@@ -1,0 +1,17 @@
+# Çalışma zamanı
+fastapi>=0.115,<1.0
+uvicorn[standard]>=0.30
+pydantic>=2.7,<3.0
+httpx>=0.27
+python-dotenv>=1.0
+python-multipart>=0.0.9
+beautifulsoup4>=4.12
+python-docx>=1.1
+pypdf>=4.2
+
+# Geliştirme / test
+pytest>=8.0
+
+# İsteğe bağlı: JavaScript ağırlıklı sayfalar için canlı tarayıcı katmanı.
+# Tarayıcı ikilileri ayrıca `playwright install chromium` ile kurulur.
+# playwright>=1.44

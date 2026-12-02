@@ -1,0 +1,190 @@
+"""Ortam değişkenlerinden uygulama ayarlarını yükler."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Tuple
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+#: Scraper arayüzünde ve API sözleşmesinde kullanılan kaynak anahtarları.
+ALL_SOURCES: Tuple[str, ...] = (
+    "kariyer.net",
+    "linkedin",
+    "iskur",
+    "kariyer_kapisi",
+    "isin_olsun",
+)
+
+
+def _env(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    return value.strip() if value is not None else default
+
+
+def _bool(name: str, default: bool = False) -> bool:
+    raw = _env(name)
+    if not raw:
+        return default
+    return raw.lower() in {"1", "true", "yes", "on", "evet"}
+
+
+def _int(name: str, default: int, minimum: int | None = None, maximum: int | None = None) -> int:
+    raw = _env(name)
+    try:
+        value = int(raw) if raw else default
+    except ValueError:
+        value = default
+    if minimum is not None:
+        value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
+
+
+def _float(name: str, default: float, minimum: float | None = None, maximum: float | None = None) -> float:
+    raw = _env(name)
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        value = default
+    if minimum is not None:
+        value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
+
+
+def _csv(name: str, default: Tuple[str, ...] = ()) -> Tuple[str, ...]:
+    raw = _env(name)
+    if not raw:
+        return default
+    return tuple(item.strip() for item in raw.split(",") if item.strip())
+
+
+@dataclass(frozen=True)
+class Settings:
+    app_env: str
+    database_path: Path
+    seed_demo_data: bool
+    cors_allow_origins: Tuple[str, ...]
+
+    # CrowdAI
+    crowdai_api_key: str
+    crowdai_base_url: str
+    crowdai_model: str
+    crowdai_timeout_seconds: float
+    crowdai_max_retries: int
+    crowdai_temperature: float
+    crowdai_json_mode: bool
+
+    # Scraper
+    scraper_live_enabled: bool
+    scraper_sources: Tuple[str, ...]
+    scraper_enable_linkedin: bool
+    scraper_user_agent: str
+    scraper_timeout_seconds: float
+    scraper_max_retries: int
+    scraper_min_delay_seconds: float
+    scraper_max_delay_seconds: float
+    scraper_backoff_base_seconds: float
+    scraper_detail_fetch_limit: int
+    source_search_urls: dict
+
+    # Proxy
+    proxy_urls: Tuple[str, ...]
+    proxy_health_url: str
+    proxy_cooldown_seconds: int
+    proxy_max_consecutive_failures: int
+
+    # E-posta / ATS
+    email_mode: str
+    smtp_host: str
+    smtp_port: int
+    smtp_user: str
+    smtp_password: str
+    smtp_from: str
+    smtp_use_tls: bool
+    ats_allow_private_endpoints: bool
+    ats_timeout_seconds: float
+
+    # Deep link
+    deep_link_utm_enabled: bool
+    deep_link_utm_source: str
+    deep_link_utm_medium: str
+
+    @property
+    def crowdai_configured(self) -> bool:
+        return bool(self.crowdai_api_key and self.crowdai_base_url)
+
+
+def load_settings() -> Settings:
+    db_raw = _env("DATABASE_PATH", "data/jobmatch.db")
+    db_path = Path(db_raw)
+    if not db_path.is_absolute():
+        db_path = BASE_DIR / db_path
+
+    return Settings(
+        app_env=_env("APP_ENV", "development"),
+        database_path=db_path,
+        seed_demo_data=_bool("SEED_DEMO_DATA", True),
+        cors_allow_origins=_csv("CORS_ALLOW_ORIGINS", ("*",)),
+        crowdai_api_key=_env("CROWDAI_API_KEY"),
+        crowdai_base_url=_env("CROWDAI_BASE_URL", "https://api.crowdai.example/v1"),
+        crowdai_model=_env("CROWDAI_MODEL", "crowdai-default"),
+        crowdai_timeout_seconds=_float("CROWDAI_TIMEOUT_SECONDS", 45.0, 1.0),
+        crowdai_max_retries=_int("CROWDAI_MAX_RETRIES", 2, 0, 5),
+        crowdai_temperature=_float("CROWDAI_TEMPERATURE", 0.1, 0.0, 2.0),
+        crowdai_json_mode=_bool("CROWDAI_JSON_MODE", True),
+        scraper_live_enabled=_bool("SCRAPER_LIVE_ENABLED", False),
+        scraper_sources=_csv("SCRAPER_SOURCES", ("kariyer.net", "iskur", "kariyer_kapisi", "isin_olsun")),
+        scraper_enable_linkedin=_bool("SCRAPER_ENABLE_LINKEDIN", False),
+        scraper_user_agent=_env("SCRAPER_USER_AGENT", "JobMatchBot/1.0"),
+        scraper_timeout_seconds=_float("SCRAPER_TIMEOUT_SECONDS", 20.0, 1.0),
+        scraper_max_retries=_int("SCRAPER_MAX_RETRIES", 3, 1, 10),
+        scraper_min_delay_seconds=_float("SCRAPER_MIN_DELAY_SECONDS", 0.8, 0.0),
+        scraper_max_delay_seconds=_float("SCRAPER_MAX_DELAY_SECONDS", 2.5, 0.0),
+        scraper_backoff_base_seconds=_float("SCRAPER_BACKOFF_BASE_SECONDS", 2.0, 0.0),
+        scraper_detail_fetch_limit=_int("SCRAPER_DETAIL_FETCH_LIMIT", 5, 0, 50),
+        source_search_urls={
+            "kariyer.net": _env("KARIYERNET_SEARCH_URL", "https://www.kariyer.net/is-ilanlari"),
+            "linkedin": _env(
+                "LINKEDIN_SEARCH_URL",
+                "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search",
+            ),
+            "iskur": _env("ISKUR_SEARCH_URL", "https://esube.iskur.gov.tr/iskatilim/isara"),
+            "kariyer_kapisi": _env("KARIYER_KAPISI_SEARCH_URL", "https://kariyerkapisi.gov.tr/is-ilanlari"),
+            "isin_olsun": _env("ISIN_OLSUN_SEARCH_URL", "https://isinolsun.com/is-ilanlari"),
+        },
+        proxy_urls=_csv("PROXY_URLS"),
+        proxy_health_url=_env("PROXY_HEALTH_URL", "https://example.com/"),
+        proxy_cooldown_seconds=_int("PROXY_COOLDOWN_SECONDS", 120, 1),
+        proxy_max_consecutive_failures=_int("PROXY_MAX_CONSECUTIVE_FAILURES", 3, 1),
+        email_mode=_env("EMAIL_MODE", "outbox").lower(),
+        smtp_host=_env("SMTP_HOST"),
+        smtp_port=_int("SMTP_PORT", 587, 1, 65535),
+        smtp_user=_env("SMTP_USER"),
+        smtp_password=_env("SMTP_PASSWORD"),
+        smtp_from=_env("SMTP_FROM"),
+        smtp_use_tls=_bool("SMTP_USE_TLS", True),
+        ats_allow_private_endpoints=_bool("ATS_ALLOW_PRIVATE_ENDPOINTS", False),
+        ats_timeout_seconds=_float("ATS_TIMEOUT_SECONDS", 15.0, 1.0),
+        deep_link_utm_enabled=_bool("DEEP_LINK_UTM_ENABLED", False),
+        deep_link_utm_source=_env("DEEP_LINK_UTM_SOURCE", "jobmatch"),
+        deep_link_utm_medium=_env("DEEP_LINK_UTM_MEDIUM", "automation"),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> Settings:
+    return load_settings()
+
+
+def reset_settings_cache() -> None:
+    """Testlerde ve ayar değişiminde önbelleği temizler."""
+    get_settings.cache_clear()

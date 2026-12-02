@@ -1,0 +1,54 @@
+"""FastAPI bağımlılıkları: paylaşılan depo, scraper servisi ve ayarlar."""
+from __future__ import annotations
+
+import threading
+from typing import Optional
+
+from config import Settings, get_settings
+from Scraper import ScraperService
+from seed_data import seed_if_empty
+from storage import Storage
+
+#: Yeniden girişe izin veren kilit: `get_scraper()` -> `get_storage()` çağrısı
+#: iç içe geçtiği için `Lock` kilitlenme (deadlock) yaratırdı.
+_lock = threading.RLock()
+_storage: Optional[Storage] = None
+_scraper: Optional[ScraperService] = None
+_seeded = False
+
+
+def get_storage() -> Storage:
+    """Paylaşılan SQLite deposu (ilk çağrıda demo veri yüklenir)."""
+    global _storage, _seeded
+    with _lock:
+        if _storage is None:
+            settings = get_settings()
+            _storage = Storage(settings.database_path)
+        if not _seeded and get_settings().seed_demo_data:
+            seed_if_empty(_storage)
+            _seeded = True
+        return _storage
+
+
+def get_scraper() -> ScraperService:
+    """Paylaşılan scraper servisi (proxy havuzu ve logları korunur)."""
+    global _scraper
+    with _lock:
+        if _scraper is None:
+            _scraper = ScraperService(storage=get_storage())
+        return _scraper
+
+
+def get_app_settings() -> Settings:
+    return get_settings()
+
+
+def reset_dependencies() -> None:
+    """Testler için bağımlılıkları sıfırlar."""
+    global _storage, _scraper, _seeded
+    with _lock:
+        if _storage is not None:
+            _storage.close()
+        _storage = None
+        _scraper = None
+        _seeded = False
