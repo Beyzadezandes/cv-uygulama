@@ -22,6 +22,8 @@ os.environ.setdefault("CROWDAI_BASE_URL", "https://crowdai.test.local/v1")
 os.environ.setdefault("EMAIL_MODE", "outbox")
 os.environ.setdefault("CORS_ALLOW_ORIGINS", "*")
 os.environ.setdefault("DEEP_LINK_UTM_ENABLED", "false")
+#: Testler sırasında arayüz derlenmesin (ağ bağımlılığı olmasın).
+os.environ.setdefault("JOB_MATCH_SKIP_UI_BUILD", "1")
 
 
 @pytest.fixture(scope="session")

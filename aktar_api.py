@@ -23,12 +23,12 @@ from typing import Any, Deque, Dict, List
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.dependencies import get_collector, get_settings, get_storage
-from api.route_index import registered_routes, route_labels, route_paths
+from api.route_index import route_labels, route_paths
 from api.routers import (
     analysis,
     approval,
@@ -40,7 +40,7 @@ from api.routers import (
     system,
     tailoring,
 )
-from ui_build import ensure_ui_built, git_commit, ui_status
+from ui_build import git_commit, start_ui_build, ui_status
 from utils import utc_now
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -65,11 +65,83 @@ kullanıcı onayı sonrası gerçekleştiren uçtan uca otomasyon API'si.
 """
 
 
+def panel_build_required() -> Any:
+    """Panel derlenmemişse gösterilecek açıklama sayfası.
+
+    Derleme sürüyorsa sayfa kendini yeniler; derleme başarısız olduysa Node.js
+    kurulum yönergesi gösterilir. Şablon yedek paneli varsa o sunulur (API ile
+    çalışır) ancak önce uyarı bandı eklenir.
+    """
+    state = ui_status().get("build", {})
+    status = state.get("status", "idle")
+    message = state.get("message", "")
+
+    if status == "building":
+        html = f"""<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta http-equiv="refresh" content="3">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobMatch — arayüz derleniyor</title>
+<style>
+ body {{ font-family: system-ui, sans-serif; background:#f5f6f8; color:#16202c; margin:0; padding:32px; }}
+ main {{ max-width:640px; margin:0 auto; background:#fff; border:1px solid #dfe3e8; border-radius:12px; padding:28px; }}
+ h1 {{ margin:0 0 8px; font-size:20px; }} p {{ line-height:1.6; color:#5b6b7c; }}
+ .bar {{ height:6px; background:#f0f2f5; border-radius:6px; overflow:hidden; margin-top:16px; }}
+ .bar span {{ display:block; height:100%; width:35%; background:#2563eb; animation: slide 1.1s infinite ease-in-out; }}
+ @keyframes slide {{ 0% {{ margin-left:-35%; }} 100% {{ margin-left:100%; }} }}
+</style></head><body><main>
+<h1>Arayüz derleniyor…</h1>
+<p>Panel (<code>ui/dist</code>) yeniden üretiliyor. Bu sayfa birkaç saniye içinde kendini
+yenileyecek; API uçları şimdiden çalışır durumda.</p>
+<div class="bar"><span></span></div>
+<p class="small">{message}</p>
+</main></body></html>"""
+        return HTMLResponse(html, status_code=503, headers={"Retry-After": "3"})
+
+    if TEMPLATE_HTML.exists():
+        return FileResponse(
+            str(TEMPLATE_HTML),
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
+        )
+
+    html = f"""<!doctype html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JobMatch — arayüz derlenmeli</title>
+<style>
+ body {{ font-family: system-ui, sans-serif; background:#f5f6f8; color:#16202c; margin:0; padding:32px; }}
+ main {{ max-width:720px; margin:0 auto; background:#fff; border:1px solid #dfe3e8; border-radius:12px; padding:28px; }}
+ h1 {{ margin:0 0 8px; font-size:20px; }} p {{ line-height:1.6; color:#5b6b7c; }}
+ code {{ background:#f0f2f5; padding:2px 6px; border-radius:6px; font-family:ui-monospace,monospace; color:#16202c; }}
+ pre {{ background:#16202c; color:#e6edf3; padding:14px 16px; border-radius:10px; overflow:auto; }}
+</style></head><body><main>
+<h1>Arayüz derlenemedi</h1>
+<p>{message or 'Panel (ui/dist) henüz üretilmemiş.'}</p>
+<p>Aşağıdaki komutları çalıştırıp sunucuyu yeniden başlatın:</p>
+<pre>cd ui
+npm ci
+npm run build
+cd ..
+.venv/bin/python serve.py 8000</pre>
+<p>Node.js 18+ gerekir. API uçları bu sırada çalışır:
+<code>/docs</code>, <code>/health</code>, <code>/diagnostics</code>.</p>
+</main></body></html>"""
+    return HTMLResponse(html, status_code=503)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
 
     #: Son gelen isteklerin kaydı (panel bağlantı teşhisi için).
     request_log: Deque[Dict[str, Any]] = deque(maxlen=50)
+
+    # Panel derlemesi **arka planda** yapılır: sunucu anında dinlenmeye başlar,
+    # derleme bitene kadar panel sayfası "derleniyor" bilgisini gösterir.
+    # (Eski `ui/dist` ile yeni API sözleşmesi karışmasın diye derleme yenilenir.)
+    try:
+        start_ui_build()
+    except Exception as exc:  # pragma: no cover - derleme servisi durdurmasın
+        print(f"[ui] Uyarı: arayüz derlenemedi ({exc})", flush=True)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -81,17 +153,6 @@ def create_app() -> FastAPI:
             collector.start()
         except Exception:  # pragma: no cover - zamanlayıcı hatası uygulamayı durdurmasın
             pass
-        # Panel derlemesi bayatsa (ya da hiç yoksa) yeniden üretilir. Böylece
-        # eski `ui/dist` ile yeni API sözleşmesi karışmaz; tarayıcıda "Not Found"
-        # yerine panel gerçek backend verisiyle çalışır.
-        try:
-            build_result = ensure_ui_built()
-            if build_result.get("rebuilt"):
-                print(f"[ui] {build_result.get('message')}", flush=True)
-            elif not build_result.get("ok"):
-                print(f"[ui] Uyarı: {build_result.get('message')}", flush=True)
-        except Exception as exc:  # pragma: no cover - derleme servisi durdurmasın
-            print(f"[ui] Uyarı: arayüz derlenemedi ({exc})", flush=True)
         try:
             yield
         finally:
@@ -199,50 +260,37 @@ def create_app() -> FastAPI:
         }
 
     # --- Arayüz -------------------------------------------------------- #
-    if UI_DIST.exists():
-        assets = UI_DIST / "assets"
-        if assets.exists():
-            app.mount("/assets", StaticFiles(directory=str(assets)), name="assets")
+    # `/assets` bağlantısı her zaman kurulur (klasör henüz yoksa da): derleme
+    # sonradan üretilse bile asset'ler servis edilebilsin.
+    assets_dir = UI_DIST / "assets"
+    assets_dir.mkdir(parents=True, exist_ok=True)
+    app.mount(
+        "/assets",
+        StaticFiles(directory=str(assets_dir), check_dir=False),
+        name="assets",
+    )
 
-        @app.get("/", include_in_schema=False)
-        @app.head("/", include_in_schema=False)
-        def panel() -> Any:
-            # Panel belgesi asla önbelleklenmez: tarayıcı bayat bir sürümü
-            # göstermesin (eski JS, yeni API sözleşmesini çağırmasın).
-            return FileResponse(
-                str(UI_DIST / "index.html"),
-                headers={
-                    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-                    "Pragma": "no-cache",
-                    "Expires": "0",
-                    "X-JobMatch-Build": BUILD_ID,
-                },
-            )
+    @app.get("/", include_in_schema=False)
+    @app.head("/", include_in_schema=False)
+    def panel() -> Any:
+        # Panel belgesi asla önbelleklenmez: tarayıcı bayat bir sürümü
+        # göstermesin (eski JS, yeni API sözleşmesini çağırmasın).
+        index = UI_DIST / "index.html"
+        if not index.exists():
+            return panel_build_required()
+        return FileResponse(
+            str(index),
+            headers={
+                "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                "Pragma": "no-cache",
+                "Expires": "0",
+                "X-JobMatch-Build": BUILD_ID,
+            },
+        )
 
-        @app.get("/ui", include_in_schema=False)
-        def panel_ui() -> Any:
-            return RedirectResponse(url="/")
-
-    else:
-
-        @app.get("/", include_in_schema=False)
-        def panel_fallback() -> Any:
-            if TEMPLATE_HTML.exists():
-                return FileResponse(
-                    str(TEMPLATE_HTML),
-                    headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
-                )
-            return JSONResponse(
-                {
-                    "service": "JobMatch AI API",
-                    "message": "Arayüz derlenmemiş; şablon dosyası kullanılıyor.",
-                    "docs": "/docs",
-                }
-            )
-
-        @app.get("/ui", include_in_schema=False)
-        def panel_ui_fallback() -> Any:
-            return RedirectResponse(url="/")
+    @app.get("/ui", include_in_schema=False)
+    def panel_ui() -> Any:
+        return RedirectResponse(url="/")
 
     @app.get("/diagnostics", include_in_schema=False, summary="Panel bağlantı teşhisi")
     def diagnostics(request: Request) -> Dict[str, Any]:

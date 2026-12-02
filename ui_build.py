@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -29,6 +30,15 @@ SKIP_BUILD_ENV = "JOB_MATCH_SKIP_UI_BUILD"
 #: `npm ci` yerine `npm install` kullanılır (kilit dosyası yoksa).
 INSTALL_TIMEOUT = 600
 BUILD_TIMEOUT = 600
+
+#: Derlemenin anlık durumu (panel sayfası ve teşhis ucu bunu okur).
+BUILD_STATE: Dict[str, Any] = {
+    "status": "idle",  # idle | building | ready | failed
+    "message": "",
+    "started_at": None,
+    "finished_at": None,
+}
+_BUILD_LOCK = threading.Lock()
 
 
 def _newest_source_mtime() -> float:
@@ -89,6 +99,7 @@ def ui_status() -> Dict[str, Any]:
         "source_mtime": src_mtime,
         "dist_mtime": dist_mtime,
         "commit": git_commit(),
+        "build": dict(BUILD_STATE),
     }
 
 
@@ -160,3 +171,64 @@ def ensure_ui_built(force: bool = False) -> Dict[str, Any]:
     result = build_ui(force=force)
     result["rebuilt"] = bool(result.get("ok"))
     return result
+
+
+def start_ui_build(force: bool = False) -> Dict[str, Any]:
+    """Arka planda panel derlemesini başlatır; çağıran işlevi **bekletmez**.
+
+    Sunucu bu sayede anında dinlenmeye başlar; derleme tamamlanana kadar panel
+    sayfası "derleniyor" bilgisini gösterip kendini yeniler.
+    """
+    status = ui_status()
+    if not status["stale"] and not force:
+        BUILD_STATE.update({"status": "ready", "message": "Arayüz güncel."})
+        return {"started": False, "message": "Arayüz güncel."}
+
+    with _BUILD_LOCK:
+        if BUILD_STATE.get("status") == "building":
+            return {"started": False, "message": "Derleme sürüyor."}
+        BUILD_STATE.update(
+            {
+                "status": "building",
+                "message": "Arayüz derleniyor…",
+                "started_at": _now(),
+                "finished_at": None,
+            }
+        )
+
+    def _worker() -> None:
+        try:
+            result = ensure_ui_built(force=force)
+            if result.get("ok"):
+                BUILD_STATE.update(
+                    {
+                        "status": "ready",
+                        "message": result.get("message", "Arayüz hazır."),
+                        "finished_at": _now(),
+                    }
+                )
+                print(f"[ui] {result.get('message')}", flush=True)
+            else:
+                BUILD_STATE.update(
+                    {
+                        "status": "failed",
+                        "message": result.get("message", "Arayüz derlenemedi."),
+                        "finished_at": _now(),
+                    }
+                )
+                print(f"[ui] Uyarı: {result.get('message')}", flush=True)
+        except Exception as exc:  # pragma: no cover - derleme servisi durdurmasın
+            BUILD_STATE.update(
+                {"status": "failed", "message": f"Arayüz derlenemedi: {exc}", "finished_at": _now()}
+            )
+            print(f"[ui] Uyarı: arayüz derlenemedi ({exc})", flush=True)
+
+    thread = threading.Thread(target=_worker, name="ui-build", daemon=True)
+    thread.start()
+    return {"started": True, "message": "Derleme arka planda başlatıldı."}
+
+
+def _now() -> str:
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")

@@ -54,9 +54,10 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 ```
 
 > **Önemli:** `ui/dist` bilinçli olarak Git'e dâhil edilmez. `git pull` sonrası panel
-> **otomatik olarak güncellenmez**; sunucu başlatıldığında derleme bayatsa `ui_build.py`
-> tarafından yeniden üretilir (Node.js 18+ gerekir). Node yoksa paneli elle derleyin:
-> `cd ui && npm ci && npm run build`.
+> **otomatik olarak güncellenmez**; sunucu başlatıldığında `ui_build.py` derlemeyi
+> **arka planda** yeniden üretir (Node.js 18+ gerekir). Derleme sürerken API normal çalışır,
+> panel sayfası "Arayüz derleniyor" bilgisini gösterip kendini yeniler. Node yoksa şablon
+> yedek paneli sunulur; tam paneli elle derlemek için: `cd ui && npm ci && npm run build`.
 
 ### API
 
@@ -82,6 +83,9 @@ bulunmadığı için `git pull` sonrası yenilenmez). Belirtiler ve çözüm:
 
 | Belirti | Neden | Çözüm |
 | --- | --- | --- |
+| Sayfa "Arayüz derleniyor" diyor, birkaç saniye sonra panel geliyor | `ui/dist` yok/bayattı; sunucu arka planda derliyor | Bekleyin; derleme bitince panel açılır |
+| Sayfa "Arayüz derlenemedi" diyor | Node.js yok veya `npm ci` başarısız | `cd ui && npm ci && npm run build` (Node.js 18+), sonra sunucuyu yeniden başlatın |
+| Şablon yedek paneli açılıyor | React derlemesi yok; yedek panel API ile çalışır | Aynı derleme komutu |
 | Panelde "Demo Aday" gibi örnek veriler, üstte kırmızı uyarı | Backend'e ulaşılamıyor; panel **mock veriyle** çalışıyor | Sunucuyu yeniden başlatın; `cd ui && npm ci && npm run build` |
 | Hata mesajı `Not Found (404 · GET /base-cv)` | Backend'de o uç yok (panel bayat) | Aynı derleme komutu |
 | Kenar çubuğunda `panel <commit>` ile `sürüm <build>` farklı | Panel ve backend farklı sürümde | Paneli yeniden derleyip sunucuyu yeniden başlatın |
