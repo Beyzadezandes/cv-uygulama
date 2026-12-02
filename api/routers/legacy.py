@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from api.dependencies import get_scraper, get_storage
 from cv_analyzer import analyze_job
 from matcher_cv import build_tailored_cv
-from models import BaseCV, ScrapeRun
+from models import BaseCV, BaseCVParseRequest, BaseCVUpdate, ScrapeRun
 from reference_cv import base_cv_to_text, parse_cv_text
 from storage import Storage
 
@@ -164,3 +164,34 @@ def base_cv_metni(storage: Storage = Depends(get_storage)) -> Dict[str, str]:
     if cv is None:
         raise HTTPException(status_code=404, detail="Referans Ana CV tanımlı değil.")
     return {"metin": base_cv_to_text(cv)}
+
+
+# --------------------------------------------------------------------------- #
+# Yeni sözleşmenin "/api" önekli karşılıkları
+#
+# Panel iki isim şeklini de deneyebilsin: `/base-cv` ve `/api/base-cv`.
+# Böylece eski panel ile yeni backend (veya tersi) birlikte çalışabilir;
+# eksik uç "404 Not Found" yerine anlaşılır bir mesajla belirtilir.
+# --------------------------------------------------------------------------- #
+@router.get("/base-cv", response_model=BaseCV, summary="Referans Ana CV (eski yol)")
+def api_base_cv(storage: Storage = Depends(get_storage)) -> BaseCV:
+    cv = storage.get_base_cv("base")
+    if cv is None:
+        raise HTTPException(status_code=404, detail="Referans Ana CV tanımlı değil.")
+    return cv
+
+
+@router.put("/base-cv", response_model=BaseCV, summary="Referans Ana CV güncelleme (eski yol)")
+def api_update_base_cv(
+    payload: BaseCVUpdate, storage: Storage = Depends(get_storage)
+) -> BaseCV:
+    from api.routers.base_cv import update_base_cv
+
+    return update_base_cv(payload, storage)
+
+
+@router.post("/base-cv/parse", response_model=BaseCV, summary="Serbest metni CV'ye çevirir (eski yol)")
+def api_parse_base_cv(payload: BaseCVParseRequest) -> BaseCV:
+    from api.routers.base_cv import parse_base_cv
+
+    return parse_base_cv(payload)

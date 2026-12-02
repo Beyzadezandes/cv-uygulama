@@ -14,6 +14,7 @@ Arayüz: `/` (kontrol paneli), `/ui` alternatifi.
 """
 from __future__ import annotations
 
+import difflib
 import os
 from collections import deque
 from contextlib import asynccontextmanager
@@ -24,8 +25,10 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.dependencies import get_collector, get_settings, get_storage
+from api.route_index import registered_routes, route_labels, route_paths
 from api.routers import (
     analysis,
     approval,
@@ -37,6 +40,7 @@ from api.routers import (
     system,
     tailoring,
 )
+from ui_build import ensure_ui_built, git_commit, ui_status
 from utils import utc_now
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -77,6 +81,17 @@ def create_app() -> FastAPI:
             collector.start()
         except Exception:  # pragma: no cover - zamanlayıcı hatası uygulamayı durdurmasın
             pass
+        # Panel derlemesi bayatsa (ya da hiç yoksa) yeniden üretilir. Böylece
+        # eski `ui/dist` ile yeni API sözleşmesi karışmaz; tarayıcıda "Not Found"
+        # yerine panel gerçek backend verisiyle çalışır.
+        try:
+            build_result = ensure_ui_built()
+            if build_result.get("rebuilt"):
+                print(f"[ui] {build_result.get('message')}", flush=True)
+            elif not build_result.get("ok"):
+                print(f"[ui] Uyarı: {build_result.get('message')}", flush=True)
+        except Exception as exc:  # pragma: no cover - derleme servisi durdurmasın
+            print(f"[ui] Uyarı: arayüz derlenemedi ({exc})", flush=True)
         try:
             yield
         finally:
@@ -138,6 +153,41 @@ def create_app() -> FastAPI:
     app.include_router(automation.router)
     app.include_router(legacy.router)
 
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_exception_handler(request: Request, exc: StarletteHTTPException):
+        """404'leri teşhis edilebilir hale getirir.
+
+        Tarayıcıda düz "Not Found" görmek yerine, istenen yol/method ve
+        yakın uçlar döner; panel bu bilgiyi kullanıcıya gösterir.
+        """
+        if exc.status_code != 404:
+            return JSONResponse(
+                status_code=exc.status_code,
+                content={"detail": exc.detail, "path": request.url.path},
+            )
+
+        registered = route_paths(request.app)
+        path = request.url.path
+        suggestions = difflib.get_close_matches(path, registered, n=5, cutoff=0.55)
+        alternatives = [p for p in registered if p.startswith(path) or path.startswith(p)][:6]
+
+        return JSONResponse(
+            status_code=404,
+            content={
+                "detail": "Not Found",
+                "method": request.method,
+                "path": path,
+                "hint": (
+                    "Bu uç bu backend sürümünde yok. Panelin derlenmiş sürümü "
+                    "backend ile uyuşmuyor olabilir; `cd ui && npm ci && npm run build` "
+                    "komutuyla paneli yeniden derleyip sunucuyu yeniden başlatın."
+                ),
+                "suggestions": suggestions,
+                "alternatives": alternatives,
+                "build_id": BUILD_ID,
+            },
+        )
+
     @app.get("/api", include_in_schema=False)
     def api_root() -> Dict[str, Any]:
         return {
@@ -198,13 +248,22 @@ def create_app() -> FastAPI:
     def diagnostics(request: Request) -> Dict[str, Any]:
         """Panelin hangi origin'de açıldığını ve isteklerin ulaşıp ulaşmadığını gösterir."""
         host = request.headers.get("x-forwarded-host") or request.headers.get("host") or ""
+        routes = route_paths(app)
+        panel_build = request.headers.get("x-panel-build", "")
         return {
             "build_id": BUILD_ID,
+            "commit": git_commit(),
+            "panel_build": panel_build,
+            "version_mismatch": bool(panel_build) and bool(git_commit()) and panel_build != git_commit(),
             "origin": str(request.base_url).rstrip("/"),
             "host": host,
             "api_base": "",
             "request_count": len(request_log),
             "recent_requests": list(reversed(request_log))[:15],
+            "routes": routes,
+            "route_count": len(routes),
+            "route_labels": sorted(route_labels(app)),
+            "ui": ui_status(),
             "server_time": utc_now(),
         }
 

@@ -5,11 +5,13 @@ import type { BaseCV } from '../types'
 
 interface Props {
   baseCv: BaseCV
+  /** Backend'e ulaşılamadığında gerçek veri yüklenemez; kaydetme/ayrıştırma anlamsızlaşır. */
+  offline?: boolean
   onChange: (cv: BaseCV) => void
   onSaved: () => Promise<void> | void
 }
 
-export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
+export default function ReferenceCv({ baseCv, offline = false, onChange, onSaved }: Props) {
   const [draft, setDraft] = useState<BaseCV>(baseCv)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -82,6 +84,13 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
 
       {message && <Alert kind="success">{message}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
+      {offline && (
+        <Alert kind="warning">
+          Backend’e ulaşılamadığı için bu form <strong>örnek (mock) veriyle</strong> çalışıyor.
+          Kaydet ve ayrıştır işlemleri gerçek kayda yazılmaz. Önce bağlantıyı düzeltin
+          (panelin üstündeki kırmızı uyarıya bakın).
+        </Alert>
+      )}
 
       <div className="split">
         <div className="stack">
@@ -280,7 +289,7 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
           </Card>
 
           <div className="row">
-            <button className="btn btn-primary" type="button" disabled={busy} onClick={save}>
+            <button className="btn btn-primary" type="button" disabled={busy || offline} onClick={save}>
               {busy ? <span className="spinner" /> : null}
               Referans Ana CV’yi Kaydet
             </button>
@@ -309,7 +318,7 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
                   placeholder="ÖZET&#10;...&#10;&#10;DENEYİM&#10;..."
                   onChange={(e) => update('raw_text', e.target.value)}
                 />
-                <button className="btn" type="button" disabled={busy} onClick={parseRaw}>
+                <button className="btn" type="button" disabled={busy || offline} onClick={parseRaw}>
                   Metni Ayrıştır
                 </button>
               </>

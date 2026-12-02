@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
@@ -25,8 +26,22 @@ const API_PATHS = [
   '/diagnostics',
 ]
 
+/** Panelin hangi kaynak sürümünden derlendiği (backend ile karşılaştırılır). */
+function panelBuild(): string {
+  try {
+    return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] })
+      .toString()
+      .trim()
+  } catch {
+    return 'unknown'
+  }
+}
+
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __PANEL_BUILD__: JSON.stringify(panelBuild()),
+  },
   server: {
     host: '0.0.0.0',
     port: 5173,

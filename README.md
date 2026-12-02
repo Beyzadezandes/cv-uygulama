@@ -30,6 +30,15 @@ python3 -m venv .venv
 cp .env.example .env          # ayarları düzenleyin
 ```
 
+Kısayol komutlar:
+
+```bash
+make setup     # sanal ortam + panel bağımlılıkları
+make build     # React panelini derler (ui/dist)
+make serve     # API + paneli 8000 portunda başlatır
+make test      # tüm backend testleri
+```
+
 ### Arayüz (React + TypeScript)
 
 ```bash
@@ -43,6 +52,11 @@ Geliştirme sırasında arayüzü ayrı çalıştırmak için:
 ```bash
 cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 ```
+
+> **Önemli:** `ui/dist` bilinçli olarak Git'e dâhil edilmez. `git pull` sonrası panel
+> **otomatik olarak güncellenmez**; sunucu başlatıldığında derleme bayatsa `ui_build.py`
+> tarafından yeniden üretilir (Node.js 18+ gerekir). Node yoksa paneli elle derleyin:
+> `cd ui && npm ci && npm run build`.
 
 ### API
 
@@ -59,6 +73,31 @@ IPv6 öncelikli bir istemci (ör. preview/proxy tüneli) bağlanamaz ve tarayıc
 * OpenAPI: `http://localhost:8000/openapi.json`
 * Kontrol paneli: `http://localhost:8000/`
 * Panel teşhisi: `http://localhost:8000/diagnostics` (origin, sürüm, son istekler)
+
+### "Not Found" hatası ve panel/backend eşleşmesi
+
+Panel bir uç çağırdığında 404 alırsa ekranda kırmızı bir uyarı çıkar. Bu genellikle
+**panelin derlemesinin backend'den eski olmasından** kaynaklanır (derleme çıktısı Git'te
+bulunmadığı için `git pull` sonrası yenilenmez). Belirtiler ve çözüm:
+
+| Belirti | Neden | Çözüm |
+| --- | --- | --- |
+| Panelde "Demo Aday" gibi örnek veriler, üstte kırmızı uyarı | Backend'e ulaşılamıyor; panel **mock veriyle** çalışıyor | Sunucuyu yeniden başlatın; `cd ui && npm ci && npm run build` |
+| Hata mesajı `Not Found (404 · GET /base-cv)` | Backend'de o uç yok (panel bayat) | Aynı derleme komutu |
+| Kenar çubuğunda `panel <commit>` ile `sürüm <build>` farklı | Panel ve backend farklı sürümde | Paneli yeniden derleyip sunucuyu yeniden başlatın |
+
+Tanılamak için:
+
+```bash
+curl -s http://localhost:8000/diagnostics | python3 -m json.tool
+```
+
+Bu çıktı; panelin hangi origin'de açıldığını, son istekleri, **kayıtlı uçların tam
+listesini**, panel derlemesinin bayat olup olmadığını ve panel/backend commit
+uyuşmasını gösterir. Paneldeki **Teşhis Bilgisi** düğmesi de aynı çıktıyı üretir.
+
+Bilinmeyen bir uç çağrıldığında backend artık düz "Not Found" yerine istenen yolu,
+metodu ve yakın uç önerilerini döndürür (`method`, `path`, `suggestions`, `hint`).
 
 ## Veri modelleri
 

@@ -405,13 +405,28 @@ export interface DiagnosticsRequest {
   user_agent: string
 }
 
+export interface DiagnosticsUiStatus {
+  dist_path: string
+  built: boolean
+  stale: boolean
+  node_available: boolean
+  assets: string[]
+  commit: string | null
+}
+
 export interface Diagnostics {
   build_id: string
+  commit: string | null
+  panel_build: string
+  version_mismatch: boolean
   origin: string
   host: string
   api_base: string
   request_count: number
   recent_requests: DiagnosticsRequest[]
+  routes: string[]
+  route_count: number
+  ui: DiagnosticsUiStatus
   server_time: string
 }
 

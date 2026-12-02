@@ -28,20 +28,88 @@ import type {
   TailoredApplication,
 } from '../types'
 
-export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+const ENV = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {}
+
+export const API_BASE = (ENV.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+
+/** Panelin derlendiği kaynak sürümü (backend ile karşılaştırılır). */
+export const PANEL_BUILD = typeof __PANEL_BUILD__ === 'string' ? __PANEL_BUILD__ : 'unknown'
 
 export class ApiError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  method: string
+  path: string
+  /** Backend'in önerdiği alternatif uçlar (yalnızca 404'lerde dolar). */
+  suggestions: string[]
+  constructor(message: string, status: number, method = 'GET', path = '', suggestions: string[] = []) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.method = method
+    this.path = path
+    this.suggestions = suggestions
   }
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+/**
+ * Eski backend sürümlerinde uçlar `/api` önekiyle sunuluyordu. Panel, bir uç
+ * 404 verdiğinde aynı isteği önekli hâliyle dener; böylece panel ile backend
+ * sürümleri arasındaki fark 404 yerine otomatik çözülür.
+ */
+const ALT_PREFIX_PATHS = new Set([
+  '/base-cv',
+  '/base-cv/text',
+  '/base-cv/skills',
+  '/jobs',
+  '/sources',
+  '/health',
+  '/proxy',
+  '/logs',
+  '/logs/scraper',
+  '/applications',
+  '/outbox',
+  '/analyses',
+  '/selections',
+  '/auto-collect',
+  '/auto-collect/runs',
+  '/diagnostics',
+])
+
+/** 404 sonrası çalışan yolun gerçek karşılığı (sonraki çağrılarda doğrudan kullanılır). */
+const resolvedPaths = new Map<string, string>()
+
+function errorMessage(
+  payload: unknown,
+  status: number,
+  method: string,
+  path: string,
+): { message: string; suggestions: string[] } {
+  let detail = `HTTP ${status}`
+  let suggestions: string[] = []
+  if (payload && typeof payload === 'object' && 'detail' in payload) {
+    detail = String((payload as { detail: unknown }).detail)
+    const raw = (payload as { suggestions?: unknown }).suggestions
+    if (Array.isArray(raw)) suggestions = raw.map(String)
+  } else if (typeof payload === 'string' && payload.trim()) {
+    // Düz metin gövde (ör. "Not Found") — yine de yolu göster.
+    detail = payload.trim().slice(0, 200)
+  }
+  const hint = suggestions.length ? ` · öneri: ${suggestions.slice(0, 3).join(', ')}` : ''
+  return {
+    message: `${detail} (${status} · ${method} ${path})${hint}`,
+    suggestions,
+  }
+}
+
+async function send<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? 'GET').toUpperCase()
+  const hasBody = init?.body !== undefined && init?.body !== null
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+    headers: {
+      ...(hasBody ? { 'Content-Type': 'application/json' } : {}),
+      'X-Panel-Build': PANEL_BUILD,
+      ...(init?.headers ?? {}),
+    },
     ...init,
   })
 
@@ -56,15 +124,38 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    const detail =
-      payload && typeof payload === 'object' && 'detail' in payload
-        ? String((payload as { detail: unknown }).detail)
-        : `HTTP ${response.status}`
-    // Hata mesajına istenen yol eklenir: panelde hangi uçtan 404 geldiği görünsün.
-    throw new ApiError(`${detail} (${response.status} · ${path})`, response.status)
+    const { message, suggestions } = errorMessage(payload, response.status, method, path)
+    throw new ApiError(message, response.status, method, path, suggestions)
   }
 
   return payload as T
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const effective = resolvedPaths.get(path) ?? path
+  try {
+    return await send<T>(effective, init)
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 404) throw err
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const [bare, query] = path.split('?')
+    const fallbackBare = bare.startsWith('/api/') ? bare.slice(4) : `/api${bare}`
+    const fallback = query ? `${fallbackBare}?${query}` : fallbackBare
+    const retryable =
+      ALT_PREFIX_PATHS.has(bare) || (method === 'POST' && bare === '/base-cv/parse')
+    if (!retryable || fallback === effective) throw err
+    try {
+      const result = await send<T>(fallback, init)
+      resolvedPaths.set(path, fallback)
+      return result
+    } catch (fallbackErr) {
+      if (fallbackErr instanceof ApiError && fallbackErr.status === 404) {
+        // İlk hata daha anlamlı: gerçekten istenen yol 404 döndü.
+        throw err
+      }
+      throw fallbackErr
+    }
+  }
 }
 
 function query(params: Record<string, string | number | boolean | undefined | null>): string {

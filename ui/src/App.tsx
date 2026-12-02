@@ -6,7 +6,7 @@ import Approval from './components/Approval'
 import ProxySettings from './components/ProxySettings'
 import Automation from './components/Automation'
 import { Alert, Badge, Spinner } from './components/ui'
-import { api, API_BASE } from './services/api'
+import { api, API_BASE, PANEL_BUILD } from './services/api'
 import {
   MOCK_APPLICATION,
   MOCK_APPLICATIONS,
@@ -57,6 +57,10 @@ export default function App() {
   const [proxy, setProxy] = useState<ProxyOverview>(MOCK_PROXY)
   const [logs, setLogs] = useState<DispatchLogView[]>(MOCK_LOGS)
   const [buildId, setBuildId] = useState('')
+  const [backendCommit, setBackendCommit] = useState<string | null>(null)
+  const [versionMismatch, setVersionMismatch] = useState(false)
+  const [uiStale, setUiStale] = useState(false)
+  const [diagnostics, setDiagnostics] = useState<string | null>(null)
 
   const [selectedJobId, setSelectedJobId] = useState<string | null>(MOCK_JOBS_LIST[0]?.id ?? null)
   const [application, setApplication] = useState<TailoredApplication | null>(MOCK_APPLICATION)
@@ -100,6 +104,9 @@ export default function App() {
     try {
       const diag = await api.diagnostics()
       setBuildId(diag.build_id.slice(0, 19))
+      setBackendCommit(diag.commit ?? null)
+      setVersionMismatch(Boolean(diag.version_mismatch))
+      setUiStale(Boolean(diag.ui?.stale))
     } catch {
       /* teşhis uçsu da erişilemez olabilir */
     }
@@ -108,6 +115,18 @@ export default function App() {
   useEffect(() => {
     void loadAll()
   }, [loadAll])
+
+  /** Bağlantı sorununda kullanıcının paylaşabileceği teşhis çıktısı. */
+  const loadDiagnostics = useCallback(async () => {
+    try {
+      const diag = await api.diagnostics()
+      setDiagnostics(JSON.stringify(diag, null, 2))
+    } catch (err) {
+      setDiagnostics(
+        `Teşhis ucu da erişilemedi: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }, [])
 
   const reloadJobs = useCallback(async () => {
     try {
@@ -196,7 +215,9 @@ export default function App() {
             <Badge tone={offline ? 'danger' : 'success'}>
               API {offline ? 'bağlantısız' : 'bağlı'}
             </Badge>
+            {offline && <Badge tone="danger">MOCK VERİ</Badge>}
             {buildId && <Badge>sürüm {buildId}</Badge>}
+            {PANEL_BUILD !== 'unknown' && <Badge>panel {PANEL_BUILD}</Badge>}
           </div>
           <div className="row-tight">
             <a className="btn btn-sm btn-ghost" href="/docs" target="_blank" rel="noreferrer">
@@ -223,21 +244,67 @@ export default function App() {
 
         {offline && (
           <div style={{ marginBottom: 14 }}>
-            <Alert kind="warning">
-              Backend’e ulaşılamadı ({error}). Mock veriyle çalışılıyor; servis katmanı aynı
-              sözleşmeyi kullanır.
-              <div className="row-tight" style={{ marginTop: 8 }}>
-                <span className="small">
-                  Panel adresi: <span className="mono">{panelOrigin}</span> · API tabanı:{' '}
-                  <span className="mono">{API_BASE || '(aynı origin)'}</span>
-                </span>
+            <Alert kind="error">
+              <strong>BACKEND’E ULAŞILAMIYOR — Aşağıdaki veriler GERÇEK DEĞİL (mock).</strong>{' '}
+              Backend’den hiçbir kayıt yüklenemediği için ekrandaki tüm alanlar örnek veridir;
+              kaydedilen hiçbir değişiklik veritabanına gitmemiştir.
+              <div className="mono small" style={{ marginTop: 8, wordBreak: 'break-all' }}>
+                {error}
+              </div>
+              <div className="small" style={{ marginTop: 8 }}>
+                Panel adresi: <span className="mono">{panelOrigin}</span> · API tabanı:{' '}
+                <span className="mono">{API_BASE || '(aynı origin)'}</span> · Panel sürümü:{' '}
+                <span className="mono">{PANEL_BUILD}</span>
+                {backendCommit ? (
+                  <>
+                    {' '}
+                    · Backend sürümü: <span className="mono">{backendCommit}</span>
+                  </>
+                ) : null}
+              </div>
+              <div className="small" style={{ marginTop: 8 }}>
+                Backend 404 dönüyorsa panel derlemesi bayattır. Depo kökünde{' '}
+                <span className="mono">cd ui &amp;&amp; npm ci &amp;&amp; npm run build</span>{' '}
+                çalıştırıp sunucuyu yeniden başlatın.
+              </div>
+              <div className="row-tight" style={{ marginTop: 10 }}>
                 <button className="btn btn-sm" type="button" onClick={() => void loadAll()}>
                   Yeniden Dene
+                </button>
+                <button className="btn btn-sm btn-ghost" type="button" onClick={() => void loadDiagnostics()}>
+                  Teşhis Bilgisi
                 </button>
                 <a className="btn btn-sm btn-ghost" href={panelOrigin} target="_blank" rel="noreferrer">
                   Paneli Yeni Sekmede Aç
                 </a>
               </div>
+              {diagnostics && (
+                <pre className="mono small" style={{ marginTop: 8, maxHeight: 220, overflow: 'auto' }}>
+                  {diagnostics}
+                </pre>
+              )}
+            </Alert>
+          </div>
+        )}
+
+        {versionMismatch && !offline && (
+          <div style={{ marginBottom: 14 }}>
+            <Alert kind="warning">
+              <strong>Sürüm uyuşmazlığı:</strong> Panel <span className="mono">{PANEL_BUILD}</span>{' '}
+              sürümünden derlendi, backend{' '}
+              <span className="mono">{backendCommit ?? 'bilinmiyor'}</span> sürümünde çalışıyor.
+              Eksik uç oluşabilir; <span className="mono">cd ui &amp;&amp; npm ci &amp;&amp; npm run build</span>{' '}
+              sonrası sunucuyu yeniden başlatın.
+            </Alert>
+          </div>
+        )}
+
+        {uiStale && !offline && (
+          <div style={{ marginBottom: 14 }}>
+            <Alert kind="warning">
+              <strong>Panel derlemesi bayat:</strong> <span className="mono">ui/dist</span> kaynak
+              kodundan eski. Yeni uçlar eksik kalabilir; sunucu yeniden başlatıldığında arayüz
+              otomatik derlenir.
             </Alert>
           </div>
         )}
@@ -255,7 +322,12 @@ export default function App() {
         )}
 
         {section === 'basecv' && (
-          <ReferenceCv baseCv={baseCv} onChange={setBaseCv} onSaved={reloadJobs} />
+          <ReferenceCv
+            baseCv={baseCv}
+            offline={offline}
+            onChange={setBaseCv}
+            onSaved={reloadJobs}
+          />
         )}
 
         {section === 'studio' && (
