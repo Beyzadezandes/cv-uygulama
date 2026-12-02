@@ -488,6 +488,7 @@ class ApproveDispatchResponse(BaseModel):
 # --------------------------------------------------------------------------- #
 class ProxyState(BaseModel):
     url: str
+    masked_url: str = Field(default="", description="Parolası gizlenmiş görünen adres")
     enabled: bool = True
     healthy: bool = True
     success_count: int = 0

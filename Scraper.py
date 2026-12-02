@@ -25,7 +25,13 @@ import httpx
 from config import Settings, get_settings
 from job_sources import SOURCES, get_adapter, parse_html
 from models import JobPosting, ProxyState, ScrapeRun
-from proxy_pool import DIRECT_PROXY, ProxyError, ProxyPool, build_pool
+from proxy_pool import (
+    DIRECT_PROXY,
+    ProxyError,
+    ProxyPool,
+    build_pool,
+    mask_proxy_credentials,
+)
 from storage import Storage
 from utils import new_id, sha256_hex, utc_now
 
@@ -63,7 +69,8 @@ class ScrapeLogEntry:
             "level": self.level,
             "message": self.message,
             "url": self.url,
-            "proxy": self.proxy,
+            # Proxy kimlik bilgileri loglara yazılmaz (yalnızca maskeli adres).
+            "proxy": mask_proxy_credentials(self.proxy),
             "status_code": self.status_code,
             "attempt": self.attempt,
             "duration_ms": self.duration_ms,
@@ -137,11 +144,23 @@ class ScraperService:
         return self.pool.get(entry.url).to_state()
 
     def remove_proxy(self, url: str) -> bool:
-        """Proxy'yi havuzdan çıkarır."""
-        removed = self.pool.remove(url)
+        """Proxy'yi havuzdan çıkarır (ham veya maskeli adres kabul edilir)."""
+        entry = self.pool.resolve(url)
+        if entry is None:
+            return False
+        removed = self.pool.remove(entry.url)
         if removed:
             self.persist_proxy_state()
         return removed
+
+    def toggle_proxy(self, url: str, enabled: bool) -> Optional[ProxyState]:
+        """Proxy'yi etkin/pasif yapar (ham veya maskeli adres kabul edilir)."""
+        entry = self.pool.resolve(url)
+        if entry is None:
+            return None
+        state = self.pool.toggle(entry.url, enabled)
+        self.persist_proxy_state()
+        return state
 
     def set_rotation_strategy(self, strategy: str) -> str:
         value = self.pool.set_rotation_strategy(strategy)
@@ -500,7 +519,7 @@ class ScraperService:
                 timeout_seconds=self.settings.scraper_timeout_seconds,
                 backoff_base_seconds=self.settings.scraper_backoff_base_seconds,
                 detail_fetch_limit=self.settings.scraper_detail_fetch_limit,
-                proxy_urls=list(self.settings.proxy_urls),
+                proxy_urls=[mask_proxy_credentials(url) for url in self.settings.proxy_urls],
                 rotation_strategy=self.pool.rotation_strategy,
                 allow_direct=self.pool.allow_direct,
                 persist_stats=self.settings.proxy_persist_stats,

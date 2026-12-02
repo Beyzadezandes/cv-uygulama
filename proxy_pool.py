@@ -106,6 +106,39 @@ def proxy_display_name(url: str) -> str:
     return host
 
 
+def mask_proxy_credentials(url: str) -> str:
+    """Proxy adresindeki parolayı gizler; kullanıcı adı korunur.
+
+    `http://kullanici:parola@host:port` → `http://kullanici:***@host:port`.
+    Panelde ve API yanıtlarında gösterilirken sır (parola) ekranda görünmez.
+    """
+    raw = (url or "").strip()
+    if not raw or raw == DIRECT_PROXY:
+        return raw
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return raw
+    if not parsed.username:
+        return raw
+    netloc = parsed.hostname or ""
+    if ":" in netloc and not netloc.startswith("["):
+        netloc = f"[{netloc}]"
+    if parsed.port:
+        netloc = f"{netloc}:{parsed.port}"
+    credentials = parsed.username
+    if parsed.password:
+        credentials = f"{credentials}:***"
+    return urlunparse((parsed.scheme, f"{credentials}@{netloc}", parsed.path, "", "", ""))
+
+
+def mask_secret_in_text(text: str, secret: str) -> str:
+    """Metindeki gizli adresi maskeli biçimle değiştirir (hata mesajları için)."""
+    if not text or not secret:
+        return text or ""
+    return text.replace(secret, mask_proxy_credentials(secret))
+
+
 @dataclass
 class ProxyEntry:
     url: str
@@ -139,6 +172,7 @@ class ProxyEntry:
     def to_state(self) -> ProxyState:
         return ProxyState(
             url=self.url,
+            masked_url=mask_proxy_credentials(self.url),
             enabled=self.enabled,
             healthy=self.healthy,
             success_count=self.success_count,
@@ -147,7 +181,7 @@ class ProxyEntry:
             avg_latency_ms=self.avg_latency_ms,
             cooldown_until=self.cooldown_until,
             last_checked_at=self.last_checked_at,
-            last_error=self.last_error,
+            last_error=mask_secret_in_text(self.last_error, self.url),
             label=self.label or proxy_display_name(self.url),
             origin=self.origin,
             added_at=self.added_at,
@@ -171,7 +205,7 @@ class ProxyEntry:
             "avg_latency_ms": self.avg_latency_ms,
             "cooldown_until": self.cooldown_until,
             "last_checked_at": self.last_checked_at,
-            "last_error": self.last_error,
+            "last_error": mask_secret_in_text(self.last_error, self.url),
             "added_at": self.added_at,
         }
 
@@ -258,6 +292,34 @@ class ProxyPool:
 
     def get(self, url: str) -> Optional[ProxyEntry]:
         return self.entries.get(url)
+
+    def resolve(self, token: str) -> Optional[ProxyEntry]:
+        """Proxy'yi ham veya maskeli adresle bulur.
+
+        Panel ve API istemcileri kimlik bilgisini görmemek için maskeli adresi
+        (`http://kullanici:***@host:port`) kullanabilir; sunucu bunu gerçek
+        havuz kaydına çözer.
+        """
+        raw = (token or "").strip()
+        if not raw:
+            return None
+        entry = self.entries.get(raw)
+        if entry is not None:
+            return entry
+        try:
+            normalized = normalize_proxy_url(raw)
+        except ProxyError:
+            normalized = raw
+        entry = self.entries.get(normalized)
+        if entry is not None:
+            return entry
+        # Maskeli adresle eşleşme.
+        for candidate in self.entries.values():
+            if mask_proxy_credentials(candidate.url) == raw:
+                return candidate
+            if candidate.url == raw:
+                return candidate
+        return None
 
     def stats(self) -> ProxyStats:
         entries = list(self.entries.values())

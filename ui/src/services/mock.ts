@@ -240,6 +240,7 @@ export const MOCK_PROXY: ProxyOverview = {
   proxies: [
     {
       url: 'direct',
+      masked_url: 'direct',
       enabled: true,
       healthy: true,
       success_count: 12,
@@ -258,6 +259,7 @@ export const MOCK_PROXY: ProxyOverview = {
     },
     {
       url: 'http://proxy.example.com:8080',
+      masked_url: 'http://proxy.example.com:8080',
       enabled: true,
       healthy: true,
       success_count: 7,
@@ -276,6 +278,7 @@ export const MOCK_PROXY: ProxyOverview = {
     },
     {
       url: 'http://proxy2.example.com:3128',
+      masked_url: 'http://proxy2.example.com:3128',
       enabled: true,
       healthy: false,
       success_count: 1,

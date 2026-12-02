@@ -8,6 +8,7 @@ from proxy_pool import (
     DIRECT_PROXY,
     ProxyError,
     ProxyPool,
+    mask_proxy_credentials,
     normalize_proxy_url,
     proxy_display_name,
 )
@@ -61,6 +62,35 @@ def test_normalize_rejects_bad_port():
 def test_display_name_hides_credentials():
     assert "user" not in proxy_display_name("http://user:pass@proxy.example.com:8080")
     assert "proxy.example.com:8080" in proxy_display_name("http://user:pass@proxy.example.com:8080")
+
+
+def test_mask_proxy_credentials_hides_password():
+    masked = mask_proxy_credentials("http://cvuygulama:ornek-sifre-1234@p.webshare.io:80")
+    assert masked == "http://cvuygulama:***@p.webshare.io:80"
+    assert "ornek-sifre-1234" not in masked
+    # Kullanıcı adı ve ana bilgisayar korunur (panelde teşhis için gereklidir).
+    assert "cvuygulama" in masked
+    assert "p.webshare.io:80" in masked
+
+
+def test_mask_proxy_credentials_keeps_plain_and_direct():
+    assert mask_proxy_credentials("http://proxy.example.com:8080") == "http://proxy.example.com:8080"
+    assert mask_proxy_credentials(DIRECT_PROXY) == DIRECT_PROXY
+    assert mask_proxy_credentials("") == ""
+
+
+def test_webshare_backbone_url_is_normalized_and_masked():
+    """Webshare adresi havuza alınır ve API yanıtında parolası gizlenir."""
+    raw = "http://cvuygulama:ornek-sifre-1234@p.webshare.io:80"
+    normalized = normalize_proxy_url(raw)
+    assert normalized == raw
+
+    pool = make_pool(urls=[raw])
+    state = pool.get(normalized).to_state()
+    assert state.masked_url == "http://cvuygulama:***@p.webshare.io:80"
+    assert "ornek-sifre-1234" not in state.masked_url
+    # Havuz anahtarı (iş mantığı) tam adresi korur.
+    assert state.url == raw
 
 
 # --------------------------------------------------------------------------- #
@@ -284,6 +314,47 @@ def test_api_proxy_endpoints(client):
 def test_api_proxy_rejects_invalid_url(client):
     response = client.post("/proxy", json={"url": "bozuk adres", "check": False})
     assert response.status_code == 400
+
+
+def test_api_proxy_operations_work_with_masked_url(client):
+    """Panel maskeli adresle çalışır; sunucu ham adresi çözer."""
+    raw = "http://cvuygulama:ornek-sifre-1234@p.webshare.io:80"
+    masked = "http://cvuygulama:***@p.webshare.io:80"
+
+    added = client.post("/proxy", json={"url": raw, "label": "Webshare", "check": False})
+    assert added.status_code == 200
+    assert added.json()["masked_url"] == masked
+    # Parola API yanıtında görünmez.
+    assert "ornek-sifre-1234" not in added.json()["masked_url"]
+
+    toggled = client.post(f"/proxy/{masked}/toggle?enabled=false")
+    assert toggled.status_code == 200
+    assert toggled.json()["enabled"] is False
+
+    validated = client.post(f"/proxy/{masked}/validate")
+    assert validated.status_code == 200
+
+    removed = client.delete(f"/proxy/{masked}")
+    assert removed.status_code == 200
+
+
+def test_scraper_logs_mask_proxy_credentials(storage):
+    """Proxy logları parolayı sızdırmaz."""
+    from Scraper import ScrapeLogEntry, ScraperService
+
+    scraper = ScraperService(storage=storage)
+    scraper.log(
+        ScrapeLogEntry(
+            source="kariyer.net",
+            level="error",
+            message="bağlantı hatası",
+            url="https://www.kariyer.net/is-ilanlari",
+            proxy="http://cvuygulama:ornek-sifre-1234@p.webshare.io:80",
+        )
+    )
+    payload = scraper.recent_logs(10)[0]
+    assert "ornek-sifre-1234" not in payload["proxy"]
+    assert payload["proxy"] == "http://cvuygulama:***@p.webshare.io:80"
 
 
 def test_api_proxy_settings_patch(client):

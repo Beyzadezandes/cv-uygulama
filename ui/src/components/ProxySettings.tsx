@@ -82,6 +82,9 @@ export default function ProxySettings({ proxy, sources, onRefresh }: Props) {
   const errors = logs.filter((log) => log.level !== 'info')
   const stats = proxy.stats
 
+  // API işlemleri maskeli adresle yapılır; sunucu ham adresi kendisi çözer.
+  const handle = (entry: { url: string; masked_url: string }) => entry.masked_url || entry.url
+
   return (
     <div className="stack">
       <div className="page-head">
@@ -266,7 +269,7 @@ export default function ProxySettings({ proxy, sources, onRefresh }: Props) {
           <div className="card-body stack" style={{ gap: 10 }}>
             {proxy.proxies.map((entry) => (
               <div
-                key={entry.url}
+                key={handle(entry)}
                 style={{
                   border: '1px solid var(--border)',
                   borderRadius: 'var(--radius-sm)',
@@ -276,10 +279,10 @@ export default function ProxySettings({ proxy, sources, onRefresh }: Props) {
                 <div className="spread">
                   <div style={{ minWidth: 0 }}>
                     <div className="small" style={{ fontWeight: 600 }}>
-                      {entry.label || entry.url}
+                      {entry.label || entry.masked_url || entry.url}
                     </div>
-                    <div className="mono small muted truncate" title={entry.url}>
-                      {entry.url}
+                    <div className="mono small muted truncate" title={entry.masked_url || entry.url}>
+                      {entry.masked_url || entry.url}
                     </div>
                   </div>
                   <div className="row-tight">
@@ -287,7 +290,7 @@ export default function ProxySettings({ proxy, sources, onRefresh }: Props) {
                       className="btn btn-sm"
                       type="button"
                       disabled={busy || entry.is_direct}
-                      onClick={() => validateOne(entry.url)}
+                      onClick={() => validateOne(handle(entry))}
                     >
                       Doğrula
                     </button>
@@ -295,7 +298,7 @@ export default function ProxySettings({ proxy, sources, onRefresh }: Props) {
                       className="btn btn-sm"
                       type="button"
                       disabled={busy || entry.is_direct}
-                      onClick={() => removeProxy(entry.url)}
+                      onClick={() => removeProxy(handle(entry))}
                     >
                       Kaldır
                     </button>
@@ -303,7 +306,7 @@ export default function ProxySettings({ proxy, sources, onRefresh }: Props) {
                       className="btn btn-sm"
                       type="button"
                       disabled={busy || entry.is_direct}
-                      onClick={() => toggleProxy(entry.url, !entry.enabled)}
+                      onClick={() => toggleProxy(handle(entry), !entry.enabled)}
                     >
                       {entry.enabled ? 'Pasif Yap' : 'Aktif Yap'}
                     </button>

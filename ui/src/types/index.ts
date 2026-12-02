@@ -293,6 +293,7 @@ export interface ApproveDispatchResponse {
 
 export interface ProxyState {
   url: string
+  masked_url: string
   enabled: boolean
   healthy: boolean
   success_count: number

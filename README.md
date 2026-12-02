@@ -178,6 +178,47 @@ oluşur; panelde eklenenler veritabanında saklanır ve yeniden başlatmada koru
 desteklenebilir ancak ayrıca `pip install httpx-socks` gerekir (yoksa doğrulamada açık hata
 mesajı verilir).
 
+### Webshare entegrasyonu
+
+Webshare hesabındaki proxy listesi sisteme iki kanaldan bağlanabilir:
+
+1. **Ortam değişkeni (önerilen).** `.env` dosyasında:
+
+   ```bash
+   PROXY_URLS=http://<kullanici-adi>:<parola>@p.webshare.io:80
+   PROXY_ALLOW_DIRECT=false
+   ```
+
+   `p.webshare.io` Webshare'in Backbone / Rotating Proxy Endpoint adresidir ve hesaptaki
+   listenin tamamına tek bir giriş noktası olarak hizmet eder. Alternatif portlar:
+   `1080`, `3128` veya `9999-29999` arası.
+
+2. **Panel.** "Proxy & Scraper Ayarları → Proxy ekle" kutusuna tam adres yazılır
+   (`http://kullanici:parola@p.webshare.io:80`); adres `app_settings` tablosunda saklanır ve
+   yeniden başlatmada korunur.
+
+| Webshare yeteneği | Sistemdeki karşılığı |
+|---|---|
+| Proxy listesi / Backbone adresi | Havuza tek giriş (`p.webshare.io:80`) |
+| IP rotasyonu | Kullanıcı adına `-rotate` eklenir: `http://<kullanici>-rotate:<parola>@p.webshare.io:80` |
+| Ülke hedefleme | Kullanıcı adına ülke kodu: `<kullanici>-tr-rotate` (desteklenen planlar) |
+| Sticky oturum | Kullanıcı adına sayı: `<kullanici>-1234` |
+| Kimlik doğrulama | `http://kullanici:parola@host:port` biçiminde havuza alınır |
+| Engel (403/429) | Proxy devre dışı bırakılır, sıradaki denemede başka proxy seçilir |
+
+**Güvenlik notları**
+
+* `PROXY_ALLOW_DIRECT=false` iken trafik **hiçbir koşulda** doğrudan bağlantıya düşmez;
+  kullanılabilir proxy yoksa istek hata ile sonlanır (IP sızıntısı olmaz).
+* Proxy parolaları API yanıtlarında, panelde ve scraper loglarında maskelenir
+  (`masked_url` alanı). Panel işlemleri (doğrula / kaldır / etkin-pasif) maskeli adresle
+  yapılır; sunucu bunu gerçek havuz kaydına çözer (`ProxyPool.resolve`).
+* `.env` dosyası `.gitignore` içindedir; kimlik bilgileri depoya girmez.
+* **Ayar önceliği:** `PROXY_URLS` ve `PROXY_ALLOW_DIRECT` ortam değişkenleri **ilk kurulumda**
+  temel değerleri belirler. Panelden yapılan değişiklikler `app_settings` tablosunda saklanır
+  ve yeniden başlatmada **panel değerleri kazanır**. Ortam değişkenini değiştirdikten sonra
+  etkinleştirmek için aynı ayarı panelden de güncellemeniz gerekir.
+
 ## Testler
 
 ```bash

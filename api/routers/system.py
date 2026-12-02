@@ -85,8 +85,11 @@ def proxy_health_check(scraper=Depends(get_scraper)) -> List[ProxyState]:
     summary="Tek bir proxy'yi sağlık kontrolünden geçirir",
 )
 def validate_proxy(proxy_url: str, scraper=Depends(get_scraper)) -> ProxyState:
+    entry = scraper.pool.resolve(proxy_url)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="Proxy bulunamadı.")
     try:
-        state = scraper.pool.validate(proxy_url)
+        state = scraper.pool.validate(entry.url)
     except ProxyError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     scraper.persist_proxy_state()
@@ -95,10 +98,9 @@ def validate_proxy(proxy_url: str, scraper=Depends(get_scraper)) -> ProxyState:
 
 @router.post("/proxy/{proxy_url:path}/toggle", response_model=ProxyState, summary="Proxy'yi etkin/pasif yapar")
 def toggle_proxy(proxy_url: str, enabled: bool = True, scraper=Depends(get_scraper)) -> ProxyState:
-    state = scraper.pool.toggle(proxy_url, enabled)
+    state = scraper.toggle_proxy(proxy_url, enabled)
     if state is None:
         raise HTTPException(status_code=404, detail="Proxy bulunamadı.")
-    scraper.persist_proxy_state()
     return state
 
 
