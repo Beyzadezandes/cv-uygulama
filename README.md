@@ -22,28 +22,123 @@ gerçekleştiren uçtan uca otomasyon mimarisi.
    └───────────────┘
 ```
 
-## Hızlı başlangıç: otomatik ilan akışı
+## Bilgisayara kurulum (Windows)
 
-```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-cp .env.example .env          # canlı çekim ve otomatik toplama burada açık gelir
-# Türkiye ilanları için ücretsiz Jooble anahtarı alın (https://jooble.org/api/about)
-# ve .env içine JOOBLE_API_KEY=... yazın.
-.venv/bin/python -m uvicorn aktar_api:app --port 8000
+### 1. Gerekli programlar
+
+| Program | Sürüm | Nereden |
+|---|---|---|
+| Python | 3.12 (test edilen sürüm) | https://www.python.org/downloads/ — kurulumda **"Add python.exe to PATH"** kutusunu işaretleyin |
+| Node.js | 20 veya üstü (LTS) | https://nodejs.org/ — arayüz için gerekir |
+| Git | herhangi | https://git-scm.com/download/win — depoyu GitHub'dan indirmek için (ZIP indirirseniz gerekmez) |
+
+Kurulumdan sonra **yeni** bir PowerShell penceresi açıp kontrol edin:
+
+```powershell
+python --version
+node --version
 ```
 
-1. Panelden (veya `POST /api/cv-dosya-yukle` ile) **kendi CV'nizi yükleyin**. Demo CV varken
-   analiz/seçim demo bilgilere göre yapılır ve çalışma raporunda uyarı görürsünüz.
-2. Uygulama açıldıktan birkaç saniye sonra ilk toplama turu çalışır, sonra her
-   `AUTO_COLLECT_INTERVAL_MINUTES` dakikada bir tekrarlar.
-3. `AUTO_COLLECT_QUERY` boşsa arama terimleri CV'nizden türetilir (son unvan + ilk iki beceri).
-4. Her tur: çek → tekilleştir → analiz et → `selected / review / rejected` olarak seç.
-   Sonuçlar `GET /jobs`, `GET /selections`, `GET /auto-collect/runs` ve panelde görünür.
+### 2. Projeyi indirin
+
+Depo gizli olduğundan GitHub hesabınızla erişim izniniz olmalıdır. İlk `git clone`
+sırasında GitHub giriş penceresi açılır.
+
+```powershell
+git clone https://github.com/Beyzadezandes/cv-uygulama.git
+cd cv-uygulama
+```
+
+Alternatif: GitHub sayfasında **Code → Download ZIP** ile indirip klasörü açın ve PowerShell'i
+o klasörde başlatın.
+
+> Klasörü OneDrive dışında (ör. `C:\Projeler\cv-uygulama`) tutmanız önerilir; OneDrive
+> eşitlemesi `.venv` ve `node_modules` içindeki binlerce dosyayı yükler ve veritabanını kilitleyebilir.
+
+### 3. Tek komutla kurup başlatın
+
+```powershell
+.\baslat.bat
+```
+
+Bu betik ilk çalıştırmada her şeyi kendisi kurar:
+
+1. `.venv` sanal ortamını oluşturur ve `requirements.txt` paketlerini yükler,
+2. `.env` yoksa `.env.example` dosyasından kopyalar,
+3. arayüz bağımlılıklarını (`ui\node_modules`) kurar ve arayüzü ayrı bir pencerede açar,
+4. backend'i başlatır.
+
+Açılan adresler (yalnızca bu bilgisayardan erişilebilir):
+
+* Arayüz: http://127.0.0.1:5173
+* API belgeleri (Swagger): http://127.0.0.1:8000/docs
+
+Yalnızca backend'i başlatmak için: `.\baslat.bat -SadeceApi`. Kapatmak için açık pencerelerde
+`Ctrl+C`'ye basın. Sonraki açılışlarda yine `.\baslat.bat` yeterlidir; kurulum adımları atlanır.
+
+### 4. `.env` ayarları
+
+`.env` dosyasını Not Defteri ile açın. Bu dosya kişisel anahtarlarınızı içerir ve
+**GitHub'a gönderilmez** (`.gitignore`). Değişiklikten sonra uygulamayı yeniden başlatın.
+
+| Ayar | Ne işe yarar | Zorunlu mu |
+|---|---|---|
+| `JOOBLE_API_KEY` | Türkiye ilanları; ücretsiz anahtar: https://jooble.org/api/about | Önerilir |
+| `PROXY_URLS` | Kendi proxy'niz, ör. `http://kullanici:parola@sunucu:port` (virgülle birden fazla) | Hayır |
+| `AUTO_COLLECT_QUERY` | CV'den türetilen aramalara eklenecek terimler, ör. `bilişim` | Hayır |
+| `EMAIL_MODE`, `SMTP_*` | Günlük ilan özeti e-postası (aşağıya bakın) | Hayır |
+| `CROWDAI_API_KEY` | Yapay zekâ destekli analiz; boşsa yerel analiz motoru kullanılır | Hayır |
+
+Proxy'leri arayüzdeki **Proxy & Scraper Ayarları** ekranından da ekleyebilirsiniz; orada eklenenler veritabanında
+saklanır. Proxy yalnızca **sizin** tanımladığınız adreslerle kullanılır.
+
+**E-posta özeti (Gmail):** Google hesabınızda 2 adımlı doğrulamayı açın ve
+https://myaccount.google.com/apppasswords adresinden 16 haneli bir *Uygulama Şifresi* oluşturun.
+Sonra `.env` içine:
+
+```
+EMAIL_MODE=smtp
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=adresiniz@gmail.com
+SMTP_PASSWORD=uygulama-sifresi
+SMTP_FROM=adresiniz@gmail.com
+```
+
+Ardından **Otomatik Toplama & AI Seçim** ekranındaki **Günlük ilan özeti e-postası** kartında alıcı adresini ve gönderim saatini
+(İstanbul saati) girip özeti etkinleştirin. `EMAIL_MODE=outbox` iken e-posta gönderilmez,
+yalnızca uygulama içinde saklanır.
+
+### 5. İlk kullanım
+
+1. Arayüzde **Referans Ana CV** ekranından kendi CV'nizi **PDF veya Word** olarak yükleyin (Türkçe ve
+   İngilizce CV'ler ayrıştırılır). Ayrıştırılan bölümleri kontrol edip kaydedin. Demo CV
+   varken analiz demo bilgilere göre yapılır.
+2. Otomatik toplama açılıştan birkaç saniye sonra ilk turu çalıştırır, sonra her
+   `AUTO_COLLECT_INTERVAL_MINUTES` dakikada (varsayılan 15) tekrarlar. Arama terimleri CV'nizdeki
+   son unvan ve ilk iki beceriden türetilir; `AUTO_COLLECT_QUERY` terimleri bunlara eklenir.
+3. Her tur: çek → tekilleştir → analiz et → **seçildi / inceleme / elendi**. Sonuçları
+   **İlan Akışı ve Analiz** ve **Otomatik Toplama & AI Seçim** ekranlarında görürsünüz.
+4. Beğendiğiniz ilan için **Dinamik CV & Kapak Yazısı Stüdyosu**nda ilana özel CV ve ön yazı
+   üretin; Ana CV değişmez. Başvuru, **Onay ve Başvuru** ekranında **onayınızdan sonra** ilanın kendi bağlantısı üzerinden yapılır.
+
+### Sorun giderme
+
+| Belirti | Çözüm |
+|---|---|
+| `python` / `npm` bulunamadı | Programı kurduktan sonra PowerShell'i kapatıp yeniden açın; Python kurulumunda PATH kutusu işaretli olmalı |
+| "running scripts is disabled" | `.ps1` yerine `.\baslat.bat` kullanın (betiği yalnızca o çalıştırma için izinli başlatır) |
+| `8000` veya `5173` portu kullanımda | Önceki pencerede uygulama hâlâ açık; o pencerede `Ctrl+C` yapın |
+| Arayüz açılıyor ama veri yok | Backend penceresinin açık olduğundan emin olun (http://127.0.0.1:8000/health) |
+| Bir kaynaktan ilan gelmiyor | **Otomatik Toplama & AI Seçim** ekranındaki notlara bakın: kaynaklar asgari istek aralığına uyar, engelleyen siteler 6 saat, yanıt vermeyenler 1 saat beklenir |
+| Jooble 0 ilan | `.env` içinde `JOOBLE_API_KEY` dolu mu kontrol edin |
+
+Testleri çalıştırmak için: `.\.venv\Scripts\python.exe -m pytest -q`
 
 Kaynak çekimini komut satırından denemek için:
 
-```bash
-SCRAPER_LIVE_ENABLED=true .venv/bin/python Scraper.py remotive python 5
+```powershell
+$env:SCRAPER_LIVE_ENABLED = 'true'; .\.venv\Scripts\python.exe Scraper.py remotive python 5
 ```
 
 ### Kaynaklar
@@ -52,7 +147,8 @@ SCRAPER_LIVE_ENABLED=true .venv/bin/python Scraper.py remotive python 5
 |---|---|---|
 | `jooble` | JSON API | Türkiye için en iyi seçenek; ücretsiz `JOOBLE_API_KEY` gerekir, yoksa atlanır |
 | `remotive`, `arbeitnow`, `remoteok` | JSON API | Anahtarsız; uzaktan/Avrupa ağırlıklı |
-| `kariyer.net`, `iskur`, `kariyer_kapisi`, `isin_olsun` | HTML | Sayfa yapısına bağlıdır; `robots.txt` izin vermezse çekilmez |
+| `kariyer_kapisi` | JSON API | Kamu ilanları (kariyerkapisi.gov.tr); anahtarsız. Başlıklar genel olduğundan `AUTO_COLLECT_QUERY=bilişim` gibi bir terim ekleyin |
+| `kariyer.net`, `iskur`, `isin_olsun` | HTML | Sayfa yapısına bağlıdır; `robots.txt` izin vermezse çekilmez. Kariyer.net ve İŞKUR yalnızca başlık verir; bu ilanlar en fazla **inceleme**ye düşer |
 | `linkedin` | HTML | Varsayılan kapalı (`SCRAPER_ENABLE_LINKEDIN`); kullanım koşullarını kontrol edin |
 
 API kaynakları proxy gerektirmez ve site tasarımı değişince kırılmaz. HTML kaynaklarında seçiciler
@@ -66,7 +162,7 @@ tutmazsa genel bağlantı kalıbı yedeği devreye girer; yine de 0 ilan döners
 | Sürekli güncelleme | Zamanlayıcı her `AUTO_COLLECT_INTERVAL_MINUTES` dakikada bir çeker; panel 30 sn'de bir listeyi yeniler |
 | Veritabanını güncelleme | Zaten kayıtlı ilan (kaynak + dış kimlik) tekrar eklenmez; başlık/şirket/yer/açıklama değiştiyse **yerinde güncellenir** (`updated_at`), her görülmede `last_seen_at` yenilenir |
 | Yeniden analiz | İlan içeriği değişince önceki analiz eskimiş sayılır ve otomatik yeniden analiz edilir |
-| Kaynak sınırları | Her API kaynağı için asgari istek aralığı (Jooble 10 dk, Remotive 6 sa, Arbeitnow 15 dk, RemoteOK 30 dk); aralık dolmadan ağa çıkılmaz, önceki yanıt kullanılır. Ayarlama: `SOURCE_MIN_INTERVAL_MINUTES` |
+| Kaynak sınırları | Her API kaynağı için asgari istek aralığı (Jooble 10 dk, Remotive 6 sa, Arbeitnow 15 dk, RemoteOK 30 dk, Kariyer Kapısı 1 sa); HTML kaynaklarında sorgu başına aralık (Kariyer.net 1 sa). Aralık dolmadan ağa çıkılmaz, önceki yanıt kullanılır. Engelleyen (403/429) siteler 6 saat, yanıt vermeyenler 1 saat beklenir. Ayarlama: `SOURCE_MIN_INTERVAL_MINUTES` |
 | Proxy yedeği | Doğrudan bağlantı 429/403/5xx/zaman aşımı verirse aynı istek sizin proxy havuzunuzdan yeniden denenir (`SCRAPER_PROXY_FALLBACK`). 401/404 yeniden denenmez. Havuz boşsa çalışma raporunda `PROXY_URLS` ipucu görünür |
 | Demo veri | Yalnızca bir kez yüklenir; gerçek ilan gelince otomatik silinir (`AUTO_PURGE_DEMO`). Elle: `POST /jobs/clear-demo` |
 | Eski veritabanı | Yeni sütunlar açılışta otomatik eklenir; veri kaybı olmaz |
@@ -75,37 +171,23 @@ tutmazsa genel bağlantı kalıbı yedeği devreye girer; yine de 0 ilan döners
 yasaklıyorsa HTML kaynağı proxy ile de çekilmez; JavaScript ile yüklenen sayfalar HTML
 kaynaklarında 0 ilan verebilir — bu durumda API kaynaklarını (özellikle Jooble) kullanın.
 
-## Kurulum
+## Elle kurulum (macOS / Linux veya betiksiz)
 
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-cp .env.example .env          # ayarları düzenleyin
-```
-
-### Arayüz (React + TypeScript)
-
-```bash
-cd ui
-npm install
-npm run build                 # ui/dist üretir; FastAPI bunu "/" adresinden servis eder
-```
-
-Geliştirme sırasında arayüzü ayrı çalıştırmak için:
-
-```bash
-cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
-```
-
-### API
-
-```bash
+cp .env.example .env                       # ayarları düzenleyin
 .venv/bin/python -m uvicorn aktar_api:app --host 127.0.0.1 --port 8000
 ```
 
-* Swagger UI: `http://localhost:8000/docs`
-* OpenAPI: `http://localhost:8000/openapi.json`
-* Kontrol paneli: `http://localhost:8000/`
+Arayüz (ayrı terminalde):
+
+```bash
+cd ui && npm install && npm run dev        # http://127.0.0.1:5173 (API isteklerini 8000'e yönlendirir)
+```
+
+Tek sunucudan servis etmek isterseniz `cd ui && npm run build` ile `ui/dist` üretin; FastAPI bunu
+http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 
 ## Veri modelleri
 
