@@ -179,28 +179,28 @@ class AutoCollector:
         return get_scraper()
 
     def _queries(self, config: AutoCollectConfig) -> List[str]:
-        """Aranacak sorgular: ayarlı sorgu varsa o, yoksa Ana CV'den türetilenler.
+        """Aranacak sorgular: Ana CV'den türetilenler + ayarlı ek sorgular.
 
         Boş sorgu her kaynağın "son ilanlar" akışını getirir ve CV ile ilgisiz
         sonuçlar doldurur. CV'deki son unvan ve ilk iki beceriyle aramak, otomatik
-        toplamanın gerçekten ilgili ilanları getirmesini sağlar.
+        toplamanın gerçekten ilgili ilanları getirmesini sağlar. Ayarlı sorgu
+        (virgülle ayrılmış, ör. "bilişim") bunların yerine geçmez, yanlarına eklenir;
+        kamu ilanları gibi genel başlıklı kaynakları da yakalamak içindir.
         """
-        if config.query.strip():
-            return [config.query.strip()]
-        cv = self.storage.get_base_cv("base")
-        if cv is None or cv.is_demo:
-            # Demo CV'den sorgu türetmek kullanıcıyla ilgisiz ilanlar getirir.
-            return [""]
+        extra = [part.strip() for part in config.query.split(",") if part.strip()]
         candidates: List[str] = []
-        titles = [item.title.strip() for item in cv.experience if item.title and item.title.strip()]
-        if titles:
-            candidates.append(titles[0])
-        candidates.extend(skill.strip() for skill in cv.skills[:2] if skill and skill.strip())
+        cv = self.storage.get_base_cv("base")
+        # Demo CV'den sorgu türetmek kullanıcıyla ilgisiz ilanlar getirir.
+        if cv is not None and not cv.is_demo:
+            titles = [item.title.strip() for item in cv.experience if item.title and item.title.strip()]
+            if titles:
+                candidates.append(titles[0])
+            candidates.extend(skill.strip() for skill in cv.skills[:2] if skill and skill.strip())
         unique: List[str] = []
-        for item in candidates:
+        for item in candidates[:3] + extra:
             if item.lower() not in {u.lower() for u in unique}:
                 unique.append(item)
-        return unique[:3] or [""]
+        return unique[:6] or [""]
 
     def run_once(self, trigger: str = "auto") -> ScrapeRunView:
         """Tek bir toplama+analiz+seçim döngüsü çalıştırır (aynı anda yalnızca bir tane)."""

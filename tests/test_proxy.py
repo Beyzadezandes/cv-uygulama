@@ -89,8 +89,9 @@ def test_webshare_backbone_url_is_normalized_and_masked():
     state = pool.get(normalized).to_state()
     assert state.masked_url == "http://cvuygulama:***@p.webshare.io:80"
     assert "ornek-sifre-1234" not in state.masked_url
-    # Havuz anahtarı (iş mantığı) tam adresi korur.
-    assert state.url == raw
+    # API durumunda parola hiçbir alanda açık dönmez; havuz anahtarı tam adresi korur.
+    assert "ornek-sifre-1234" not in state.url
+    assert pool.get(normalized).url == raw
 
 
 # --------------------------------------------------------------------------- #

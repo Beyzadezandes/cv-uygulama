@@ -293,11 +293,14 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
                 />
               </Field>
 
-              <Field label="Sorgu" hint="Kaynaklarda aranacak anahtar kelime.">
+              <Field
+                label="Ek sorgular"
+                hint="Ana CV'den türetilen aramalara eklenir (virgülle ayırın)."
+              >
                 <input
                   className="input"
                   value={config.query}
-                  placeholder="ör. python backend"
+                  placeholder="ör. bilişim, yazılım"
                   onChange={(e) => setConfig({ ...config, query: e.target.value })}
                 />
               </Field>

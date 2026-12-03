@@ -170,9 +170,12 @@ class ProxyEntry:
         return self.cooldown_until > time.time()
 
     def to_state(self) -> ProxyState:
+        # API yanıtı: parola hiçbir alanda açık dönmez. Panel işlemleri maskeli adresle
+        # yapılır ve sunucu bunu ProxyPool.resolve ile gerçek kayda çözer.
+        masked = mask_proxy_credentials(self.url)
         return ProxyState(
-            url=self.url,
-            masked_url=mask_proxy_credentials(self.url),
+            url=masked,
+            masked_url=masked,
             enabled=self.enabled,
             healthy=self.healthy,
             success_count=self.success_count,

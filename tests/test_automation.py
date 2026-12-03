@@ -552,6 +552,9 @@ def test_collector_does_not_derive_queries_from_demo_cv(storage):
     storage.save_base_cv(cv)
     derived = collector._queries(AutoCollectConfig(query=""))
     assert 1 <= len(derived) <= 3 and all(item for item in derived)
+    # Ayarlı sorgu CV'den türetilenlerin yerine geçmez, yanlarına eklenir.
+    combined = collector._queries(AutoCollectConfig(query="bilişim, kamu"))
+    assert combined == derived + ["bilişim", "kamu"]
 
 
 def test_collector_first_round_runs_soon_after_start(storage, monkeypatch):
