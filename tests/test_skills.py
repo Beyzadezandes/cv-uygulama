@@ -1,8 +1,8 @@
 """Yetenlik taksonomisi ve metin yardımcıları testleri."""
 from __future__ import annotations
 
-from skills import canonicalize, extract_skills, extra_tech_terms, skill_names, unsupported_skills
-from utils import ascii_fold, jaccard, sha256_hex, token_set, tr_lower
+from jobmatch.cv.skills import canonicalize, extract_skills, extra_tech_terms, skill_names, unsupported_skills
+from jobmatch.core.utils import ascii_fold, sha256_hex, token_set, tr_lower
 
 
 def test_tr_lower_handles_dotted_i():
@@ -17,11 +17,6 @@ def test_ascii_fold_removes_turkish_chars():
 def test_sha256_is_stable():
     assert sha256_hex("abc") == sha256_hex("abc")
     assert sha256_hex("abc") != sha256_hex("abd")
-
-
-def test_jaccard():
-    assert jaccard(["a", "b"], ["b", "c"]) == 1 / 3
-    assert jaccard([], ["a"]) == 0.0
 
 
 def test_token_set_drops_stopwords():

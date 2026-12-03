@@ -7,14 +7,14 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from collector import AutoCollector
-from config import load_settings
-from models import AutoCollectConfig
-from proxy_pool import ProxyPool
-from Scraper import ScraperService
-from seed_data import seed_if_empty
-from storage import Storage
-from utils import job_fingerprint
+from jobmatch.automation.collector import AutoCollector
+from jobmatch.core.config import load_settings
+from jobmatch.core.models import AutoCollectConfig
+from jobmatch.sources.proxy_pool import ProxyPool
+from jobmatch.sources.scraper import ScraperService
+from jobmatch.demo_data import seed_if_empty
+from jobmatch.core.storage import Storage
+from jobmatch.core.utils import job_fingerprint
 
 
 def _env(monkeypatch, sources="remotive", intervals="true", **extra):
@@ -213,8 +213,8 @@ def test_analysis_records_job_fingerprint(db, monkeypatch):
     settings = _env(monkeypatch, intervals="false")
     svc = _service(settings, db, lambda r: httpx.Response(200, json=_remotive(1)))
     jobs, _ = svc.scrape(query="python", limit=3)
-    from cv_analyzer import analyze_job
-    from seed_data import seed_if_empty as _seed
+    from jobmatch.cv.analyzer import analyze_job
+    from jobmatch.demo_data import seed_if_empty as _seed
 
     _seed(db)
     cv = db.get_base_cv("base")

@@ -248,7 +248,7 @@ export default function App() {
           <div style={{ marginBottom: 14 }}>
             <Alert kind="warning">
               Backend’e ulaşılamadı ({error}). Sahte ilan gösterilmiyor; backend’i başlatın
-              (uvicorn aktar_api:app --port 8000), panel kendiliğinden yeniden bağlanır.
+              (baslat.bat veya python -m jobmatch), panel kendiliğinden yeniden bağlanır.
             </Alert>
           </div>
         )}

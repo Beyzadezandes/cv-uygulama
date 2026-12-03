@@ -1,8 +1,8 @@
 """İlan metni olmayan kaynaklar (Kariyer.net kartı, İŞKUR listesi) için seçim kuralı."""
 from __future__ import annotations
 
-from models import BaseCV, ExperienceItem, JobPosting
-from selection import local_select, title_matches_cv
+from jobmatch.core.models import BaseCV, ExperienceItem, JobPosting
+from jobmatch.automation.selection import local_select, title_matches_cv
 
 
 def _cv() -> BaseCV:
@@ -50,7 +50,7 @@ def test_jobs_with_text_still_scored_normally():
 
 
 def test_single_soft_skill_does_not_make_strong_match():
-    from cv_analyzer import local_analyze
+    from jobmatch.cv.analyzer import local_analyze
 
     cv = _cv()
     cv.skills.append("İletişim")

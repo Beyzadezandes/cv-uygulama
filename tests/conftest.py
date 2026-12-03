@@ -36,12 +36,12 @@ def tmp_root() -> Path:
 
 @pytest.fixture()
 def storage():
-    from api.dependencies import reset_dependencies
+    from jobmatch.api.dependencies import reset_dependencies
 
     reset_dependencies()
 
-    from api.dependencies import get_storage
-    from config import get_settings
+    from jobmatch.api.dependencies import get_storage
+    from jobmatch.core.config import get_settings
 
     settings = get_settings()
     for suffix in ("", "-wal", "-shm"):
@@ -58,9 +58,9 @@ def storage():
 def client(storage):
     from fastapi.testclient import TestClient
 
-    import aktar_api
+    from jobmatch.main import app
 
-    return TestClient(aktar_api.app)
+    return TestClient(app)
 
 
 @pytest.fixture()

@@ -30,7 +30,7 @@ def _docx_bytes(with_table: bool = True) -> bytes:
 
 
 def test_extract_docx_includes_tables():
-    from reference_cv import extract_cv_text
+    from jobmatch.cv.parser import extract_cv_text
 
     text = extract_cv_text("cv.docx", _docx_bytes())
     assert "Ayşe Yılmaz" in text
@@ -41,7 +41,7 @@ def test_extract_docx_includes_tables():
 def test_extract_rejects_old_doc_and_unknown():
     import pytest
 
-    from reference_cv import CvFileError, extract_cv_text
+    from jobmatch.cv.parser import CvFileError, extract_cv_text
 
     with pytest.raises(CvFileError, match=".docx"):
         extract_cv_text("cv.doc", b"abc")
@@ -76,7 +76,7 @@ def test_upload_txt_and_bad_file(client):
 
 
 def test_put_creates_base_cv_on_fresh_install(client, storage):
-    from storage import Storage  # noqa: F401  (tip ipucu için)
+    from jobmatch.core.storage import Storage  # noqa: F401  (tip ipucu için)
 
     with storage._cursor() as cursor:
         cursor.execute("DELETE FROM base_cv")
@@ -99,8 +99,8 @@ def test_activities_round_trip_and_tailored_text(client, storage):
     saved = client.get("/base-cv").json()
     assert saved["activities"][0]["name"] == "AFAD Gönüllüsü"
 
-    from matcher_cv import build_tailored_cv
-    from models import JobPosting
+    from jobmatch.cv.tailoring import build_tailored_cv
+    from jobmatch.core.models import JobPosting
 
     cv = storage.get_base_cv("base")
     job = JobPosting(id="job_x", source="manuel", title="Python Geliştirici", description="Python")

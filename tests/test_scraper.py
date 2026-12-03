@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import httpx
 
-from Scraper import ScraperService
-from config import load_settings
-from proxy_pool import DIRECT_PROXY, ProxyPool
-from storage import Storage
+from jobmatch.sources.scraper import ScraperService
+from jobmatch.core.config import load_settings
+from jobmatch.sources.proxy_pool import DIRECT_PROXY, ProxyPool
+from jobmatch.core.storage import Storage
 
 
 def make_pool(**overrides) -> ProxyPool:
@@ -164,7 +164,6 @@ def test_linkedin_disabled_by_default(monkeypatch):
 # --------------------------------------------------------------------------- #
 import json
 
-import pytest
 
 
 def _service(storage, monkeypatch, handler, sources="remotive", **env):
@@ -318,7 +317,7 @@ def test_robots_txt_disallow_blocks_html_sources(tmp_path, monkeypatch):
 
 
 def test_html_fallback_parser_finds_job_links_when_selectors_break():
-    from job_sources import parse_html
+    from jobmatch.sources.html_sources import parse_html
 
     html = (
         '<div><a href="/is-ilani/python-gelistirici-123">Python Geliştirici - Acme</a>'

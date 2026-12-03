@@ -4,7 +4,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from proxy_pool import (
+from jobmatch.sources.proxy_pool import (
     DIRECT_PROXY,
     ProxyError,
     ProxyPool,
@@ -12,7 +12,7 @@ from proxy_pool import (
     normalize_proxy_url,
     proxy_display_name,
 )
-from config import load_settings
+from jobmatch.core.config import load_settings
 
 
 def make_pool(**overrides) -> ProxyPool:
@@ -341,7 +341,7 @@ def test_api_proxy_operations_work_with_masked_url(client):
 
 def test_scraper_logs_mask_proxy_credentials(storage):
     """Proxy logları parolayı sızdırmaz."""
-    from Scraper import ScrapeLogEntry, ScraperService
+    from jobmatch.sources.scraper import ScrapeLogEntry, ScraperService
 
     scraper = ScraperService(storage=storage)
     scraper.log(
@@ -377,8 +377,8 @@ def test_api_proxy_stats_endpoint(client):
 
 def test_proxy_added_via_api_survives_restart(storage):
     """Panelden eklenen proxy ve ayarlar yeniden başlatmada korunur."""
-    from Scraper import ScraperService
-    from api.dependencies import get_scraper
+    from jobmatch.sources.scraper import ScraperService
+    from jobmatch.api.dependencies import get_scraper
 
     scraper = get_scraper()
     added = scraper.add_proxy("http://kalici.local:7000", label="Kalıcı", validate=False)
@@ -396,7 +396,7 @@ def test_proxy_added_via_api_survives_restart(storage):
 
 def test_scraper_uses_pooled_proxy_for_requests(storage):
     """Çekim istekleri havuzdaki proxy üzerinden gider (doğrudan bağlantı kapalıyken bile)."""
-    from Scraper import ScraperService
+    from jobmatch.sources.scraper import ScraperService
 
     settings = load_settings()
     seen: list[str] = []
@@ -428,7 +428,7 @@ def test_scraper_uses_pooled_proxy_for_requests(storage):
 
 def test_scraper_refuses_direct_when_no_proxy_available(storage):
     """Doğrudan bağlantı kapalıyken havuz boşsa istek atılmaz."""
-    from Scraper import ScraperService
+    from jobmatch.sources.scraper import ScraperService
 
     settings = load_settings()
 

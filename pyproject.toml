@@ -1,0 +1,12 @@
+[project]
+name = "jobmatch"
+version = "2.0.0"
+description = "İlan toplama, Referans Ana CV analizi ve ilana özel ATS özgeçmiş üretimi"
+readme = "README.md"
+requires-python = ">=3.11"
+# Bağımlılıklar requirements.txt içinde tutulur (baslat.bat onu kurar).
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

@@ -5,8 +5,8 @@ from datetime import datetime, timezone
 
 import pytest
 
-from digest import DigestScheduler, due_slot, next_slot, resolve_timezone
-from models import EmailDigestConfig, JobPosting, JobSelection
+from jobmatch.automation.digest import DigestScheduler, due_slot, next_slot, resolve_timezone
+from jobmatch.core.models import EmailDigestConfig, JobPosting, JobSelection
 
 IST = resolve_timezone("Europe/Istanbul")
 
@@ -143,7 +143,7 @@ def test_enabling_requires_recipient(storage):
 
 
 def test_outbox_mode_does_not_mark_jobs_sent(storage, tmp_path, monkeypatch):
-    import digest
+    import jobmatch.automation.digest as digest
 
     monkeypatch.setattr(digest, "BASE_DIR", tmp_path)
     _add_job(storage, "job_a", "selected", 82)

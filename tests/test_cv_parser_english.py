@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import io
 
-from reference_cv import _with_links, extract_cv_text, parse_cv_text
+from jobmatch.cv.parser import _with_links, extract_cv_text, parse_cv_text
 
 # pypdf çıkarımına benzer: ayırıcılar "�", tarih satır sonunda bölünmüş,
 # madde imleri kaybolmuş, ad soyad metinde yok.

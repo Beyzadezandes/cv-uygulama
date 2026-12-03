@@ -4,9 +4,9 @@ from __future__ import annotations
 import httpx
 import json
 
-from matcher_cv import build_tailored_cv, content_fingerprint, ilan_puanla
-from models import BaseCV, JobPosting
-from seed_data import DEMO_BASE_CV
+from jobmatch.cv.tailoring import build_tailored_cv, content_fingerprint
+from jobmatch.core.models import JobPosting
+from jobmatch.demo_data import DEMO_BASE_CV
 
 
 def make_job(**overrides) -> JobPosting:
@@ -90,17 +90,10 @@ def test_content_fingerprint_changes_with_content():
     assert a != c
 
 
-def test_legacy_ilan_puanla_shape():
-    result = ilan_puanla("Python FastAPI", {"baslik": "Backend", "aciklama": "Python"})
-    assert 0 <= result["puan"] <= 100
-    assert "eslesen_yetenekler" in result
-    assert "eksik_yetenekler" in result
-
-
 def test_crowdai_output_with_hallucination_is_rejected(monkeypatch):
     """CrowdAI uydurma yetkinlik üretirse yerel üretime düşülür."""
-    from config import load_settings
-    from crowdai_client import CrowdAIClient
+    from jobmatch.core.config import load_settings
+    from jobmatch.integrations.crowdai import CrowdAIClient
 
     monkeypatch.setenv("CROWDAI_API_KEY", "test-key")
     monkeypatch.setenv("CROWDAI_BASE_URL", "https://crowdai.test.local/v1")

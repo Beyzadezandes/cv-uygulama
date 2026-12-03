@@ -6,10 +6,10 @@ import json
 import httpx
 import pytest
 
-from crowdai_client import CrowdAIClient, CrowdAIError, extract_json_object
-from cv_analyzer import analyze_job, local_analyze
-from models import BaseCV, JobPosting
-from seed_data import DEMO_BASE_CV
+from jobmatch.integrations.crowdai import CrowdAIClient, extract_json_object
+from jobmatch.cv.analyzer import analyze_job, local_analyze
+from jobmatch.core.models import BaseCV, JobPosting
+from jobmatch.demo_data import DEMO_BASE_CV
 
 
 def make_job(**overrides) -> JobPosting:
@@ -44,8 +44,8 @@ def test_local_analysis_detects_matched_and_gaps():
 
 def test_local_analysis_never_invents_skills():
     """Eşleşen yetkinliklerin tamamı Ana CV metninde gerçekten yer almalı."""
-    from matcher_cv import _integrity_check
-    from skills import unsupported_skills
+    from jobmatch.cv.tailoring import _integrity_check
+    from jobmatch.cv.skills import unsupported_skills
 
     job = make_job()
     analysis = local_analyze(DEMO_BASE_CV, job)
@@ -145,7 +145,7 @@ def _mock_transport(payload: dict, status: int = 200) -> httpx.MockTransport:
 
 
 def _settings(monkeypatch, **overrides):
-    from config import load_settings
+    from jobmatch.core.config import load_settings
 
     monkeypatch.setenv("CROWDAI_API_KEY", "test-key")
     monkeypatch.setenv("CROWDAI_BASE_URL", "https://crowdai.test.local/v1")
@@ -209,7 +209,7 @@ def test_auto_provider_falls_back_to_local_on_error(monkeypatch):
 
 
 def test_crowdai_not_configured_raises():
-    from crowdai_client import CrowdAINotConfigured
+    from jobmatch.integrations.crowdai import CrowdAINotConfigured
 
     client = CrowdAIClient(settings=None)
     with pytest.raises(CrowdAINotConfigured):

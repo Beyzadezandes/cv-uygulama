@@ -7,7 +7,7 @@ gerçekleştiren uçtan uca otomasyon mimarisi.
 
 ```
 ┌──────────────┐   ┌───────────────┐   ┌──────────────────┐   ┌──────────────────┐
-│ Scraper.py   │──▶│ cv_analyzer   │──▶│  matcher_cv      │──▶│  aktar_api.py    │
+│ sources/     │──▶│ cv/analyzer   │──▶│  cv/tailoring    │──▶│  main.py (API)   │
 │ proxy+jitter │   │ CrowdAI/yerel │   │ ATS CV + kapak   │   │  onay + aktarım  │
 │ backoff+dedup│   │ match_score   │   │ grounding_audit  │   │  /docs, /logs    │
 └──────────────┘   │ gap_skills    │   └──────────────────┘   └──────────────────┘
@@ -16,7 +16,7 @@ gerçekleştiren uçtan uca otomasyon mimarisi.
                               Referans Ana CV (değişmez referans)
 
    ┌───────────────┐   ┌────────────────────────────────────────────────────────┐
-   │ collector.py  │──▶│ selection.py  (selected / review / rejected)          │
+   │ collector     │──▶│ selection     (selected / review / rejected)          │
    │ periyodik     │   │ CrowdAI gerekçesi + yerel eşik/yetenlik doğrulaması    │
    │ zamanlayıcı   │   └────────────────────────────────────────────────────────┘
    └───────────────┘
@@ -138,7 +138,7 @@ Testleri çalıştırmak için: `.\.venv\Scripts\python.exe -m pytest -q`
 Kaynak çekimini komut satırından denemek için:
 
 ```powershell
-$env:SCRAPER_LIVE_ENABLED = 'true'; .\.venv\Scripts\python.exe Scraper.py remotive python 5
+$env:SCRAPER_LIVE_ENABLED = 'true'; .\.venv\Scripts\python.exe -m jobmatch.sources.scraper remotive python 5
 ```
 
 ### Kaynaklar
@@ -177,7 +177,7 @@ kaynaklarında 0 ilan verebilir — bu durumda API kaynaklarını (özellikle Jo
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 cp .env.example .env                       # ayarları düzenleyin
-.venv/bin/python -m uvicorn aktar_api:app --host 127.0.0.1 --port 8000
+.venv/bin/python -m jobmatch                # = uvicorn jobmatch.main:app, 127.0.0.1:8000
 ```
 
 Arayüz (ayrı terminalde):
@@ -227,10 +227,6 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 | `POST /proxy/{url}/validate` · `POST /proxy/health-check` | Tek proxy / tüm havuz sağlık kontrolü |
 | `POST /proxy/{url}/toggle` · `PATCH /proxy/settings` | Etkinlik, rotasyon stratejisi, doğrudan bağlantı izni |
 | `GET /health` · `GET /sources` | Sağlık durumu ve kaynak listesi |
-
-Önceki sürüm uçları geriye dönük uyum için korunmuştur:
-`GET /api/info`, `POST /api/cv-dosya-yukle`, `POST /api/ilanlari-senkronize-et`,
-`POST /api/ilan-ozel-cv`.
 
 ## Güvenlik ve doğruluk kuralları
 
@@ -357,10 +353,10 @@ Webshare hesabındaki proxy listesi sisteme iki kanaldan bağlanabilir:
 ## Testler
 
 ```bash
-.venv/bin/python -m pytest tests -q
+.venv/bin/python -m pytest        # Windows: .\.venv\Scripts\python.exe -m pytest
 ```
 
-118+ test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
+200+ test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
 denetimi, Ana CV bütünlüğü, grounding kayıtları, proxy havuzu (normalizasyon, rotasyon
 stratejileri, doğrulama, kalıcılık, IP sızıntısı koruması), otomatik toplama yaşam döngüsü ve
 seçim mantığı (eşik kovaları, uydurma koruması, `skipped` işaretleme), içerik tekilleştirme ve
@@ -369,26 +365,48 @@ uçtan uca API + onay akışı.
 ## Klasör düzeni
 
 ```
-aktar_api.py         FastAPI uygulaması (router'lar, /docs, /openapi.json)
-api/routers/         jobs, analysis, automation, tailoring, approval, logs, base_cv, system, legacy
-config.py            Ortam değişkeni ayarları
-models.py            Pydantic sözleşmesi (varlıklar + istek/yanıt gövdeleri)
-storage.py           SQLite depolama katmanı
-Scraper.py           Proxy + jitter + backoff + retry + dedup çekim servisi
-job_sources.py       Kaynak adaptörleri (JSON-LD + CSS seçici)
-proxy_pool.py        Proxy havuzu (sağlık kontrolü, rotasyon, cooldown)
-crowdai_client.py    OpenAI uyumlu CrowdAI istemcisi (JSON modu, retry)
-cv_analyzer.py       Analiz: match_score, matched_skills, gap_skills, fit_summary
-selection.py         CV'ye uygunluğa göre ilan seçimi (CrowdAI + yerel doğrulama)
-collector.py         Otomatik toplama zamanlayıcısı (çekim → analiz → seçim)
-matcher_cv.py        ATS CV + kapak yazısı + grounding_audit + bütünlük denetimi
-deep_links.py        apply_url normalizasyonu ve takip meta verisi
-dispatch.py          E-posta / ATS / manuel portal aktarımı
-reference_cv.py      Referans Ana CV metin ⇄ yapılandırılmış model
-seed_data.py         Demo Ana CV ve demo ilanlar
-ui/                  React + TypeScript kontrol paneli (6 sekme)
-templates/index.html  Eski tek dosya panel (yedek)
-docs/LOVABLE_PROMPT.md  Lovable promptu (kopyalanabilir)
+cv-uygulama/
+├── baslat.bat                 Tek tıkla kurulum + başlatma (Windows)
+├── scripts/baslat.ps1         baslat.bat'ın çalıştırdığı PowerShell betiği
+├── jobmatch/                  Backend (Python paketi)
+│   ├── main.py                FastAPI uygulaması: router'lar, /docs, /openapi.json
+│   ├── __main__.py            `python -m jobmatch` ile sunucuyu başlatır
+│   ├── demo_data.py           Demo Ana CV ve demo ilanlar
+│   ├── api/
+│   │   ├── dependencies.py    Paylaşılan depo, scraper, toplayıcı, özet zamanlayıcısı
+│   │   └── routers/           jobs, analysis, automation, tailoring, approval,
+│   │                          digest, logs, base_cv, system
+│   ├── core/
+│   │   ├── config.py          Ortam değişkeni ayarları (.env)
+│   │   ├── models.py          Pydantic sözleşmesi (varlıklar + istek/yanıt gövdeleri)
+│   │   ├── storage.py         SQLite depolama katmanı
+│   │   └── utils.py           Metin/zaman/özet yardımcıları
+│   ├── cv/
+│   │   ├── parser.py          PDF/Word/metin CV ayrıştırma (Türkçe + İngilizce)
+│   │   ├── skills.py          Beceri taksonomisi ve eş anlamlılar
+│   │   ├── analyzer.py        Eşleştirme analizi: match_score, matched/gap skills
+│   │   └── tailoring.py       İlana özel ATS CV + kapak yazısı + grounding denetimi
+│   ├── sources/
+│   │   ├── scraper.py         Çekim servisi: proxy, jitter, backoff, istek aralıkları, dedup
+│   │   ├── html_sources.py    HTML kaynak adaptörleri (Kariyer.net, İŞKUR, İşin Olsun)
+│   │   ├── api_sources.py     JSON API kaynakları (Jooble, Remotive, Arbeitnow, RemoteOK, Kariyer Kapısı)
+│   │   ├── proxy_pool.py      Proxy havuzu: sağlık kontrolü, rotasyon, cooldown, maskeleme
+│   │   └── deep_links.py      Başvuru bağlantısı normalizasyonu
+│   ├── automation/
+│   │   ├── collector.py       Periyodik toplama: çek → analiz et → seç
+│   │   ├── selection.py       CV'ye uygunluğa göre seçim (seçildi / inceleme / elendi)
+│   │   ├── digest.py          İstanbul saatine göre günlük e-posta özeti
+│   │   └── dispatch.py        Onaylı aktarım: e-posta / ATS / manuel portal paketi
+│   └── integrations/
+│       └── crowdai.py         OpenAI uyumlu CrowdAI istemcisi
+├── ui/                        React + TypeScript arayüz (Vite)
+│   └── src/                   App, components/, services/api.ts, types/
+├── tests/                     pytest testleri
+├── docs/DEGISIKLIKLER.md      Değişiklik notları
+├── data/                      SQLite veritabanı ve outbox (git'e girmez)
+├── requirements.txt           Python bağımlılıkları
+├── pyproject.toml             Proje bilgisi ve pytest ayarları
+└── .env.example               Ayar şablonu (.env git'e girmez)
 ```
 
 ## CrowdAI hakkında

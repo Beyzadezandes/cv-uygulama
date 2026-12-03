@@ -1,6 +1,6 @@
 /**
  * Backend sözleşmesiyle birebir eşleşen TypeScript tipleri.
- * Kaynak: `models.py` (Pydantic) / `openapi.json`.
+ * Kaynak: `jobmatch/core/models.py` (Pydantic) / `openapi.json`.
  */
 
 export type JobStatus =

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import pytest
 
-from job_apis import API_SOURCES, get_api_source, html_to_text, matches_query
+from jobmatch.sources.api_sources import API_SOURCES, get_api_source, html_to_text, matches_query
 
 
 def test_remotive_parse_maps_fields_and_strips_html():

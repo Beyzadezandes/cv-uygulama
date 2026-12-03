@@ -4,16 +4,12 @@ from __future__ import annotations
 import json
 
 import httpx
-import pytest
 
-from models import (
+from jobmatch.core.models import (
     AutoCollectConfig,
-    BaseCV,
     JobPosting,
-    JobSelection,
-    SelectionVerdict,
 )
-from seed_data import DEMO_BASE_CV
+from jobmatch.demo_data import DEMO_BASE_CV
 
 
 def make_job(**overrides) -> JobPosting:
@@ -50,7 +46,7 @@ def make_unrelated_job() -> JobPosting:
 # Yerel seçim
 # --------------------------------------------------------------------------- #
 def test_local_selection_ranks_by_fit():
-    from selection import select_jobs
+    from jobmatch.automation.selection import select_jobs
 
     jobs = [make_unrelated_job(), make_job()]
     selections, provider, model = select_jobs(
@@ -68,7 +64,7 @@ def test_local_selection_ranks_by_fit():
 
 
 def test_local_selection_rejects_unrelated_job():
-    from selection import select_jobs
+    from jobmatch.automation.selection import select_jobs
 
     jobs = [make_unrelated_job()]
     selections, _, _ = select_jobs(
@@ -81,7 +77,7 @@ def test_local_selection_rejects_unrelated_job():
 
 
 def test_selection_thresholds_produce_review_bucket():
-    from selection import select_jobs
+    from jobmatch.automation.selection import select_jobs
 
     jobs = [make_job()]
     # Eşik puanın üzerine çıkarılır → ilan "review" kovasına düşer.
@@ -93,7 +89,7 @@ def test_selection_thresholds_produce_review_bucket():
 
 
 def test_selection_never_claims_skills_absent_from_base_cv():
-    from selection import select_jobs
+    from jobmatch.automation.selection import select_jobs
 
     jobs = [make_job()]
     selections, _, _ = select_jobs(
@@ -111,7 +107,7 @@ def test_selection_never_claims_skills_absent_from_base_cv():
 # CrowdAI seçimi
 # --------------------------------------------------------------------------- #
 def _settings(monkeypatch):
-    from config import load_settings
+    from jobmatch.core.config import load_settings
 
     monkeypatch.setenv("CROWDAI_API_KEY", "test-key")
     monkeypatch.setenv("CROWDAI_BASE_URL", "https://crowdai.test.local/v1")
@@ -120,9 +116,8 @@ def _settings(monkeypatch):
 
 
 def test_crowdai_selection_respects_offered_jobs_only(monkeypatch):
-    from config import load_settings
-    from crowdai_client import CrowdAIClient
-    from selection import select_jobs
+    from jobmatch.integrations.crowdai import CrowdAIClient
+    from jobmatch.automation.selection import select_jobs
 
     settings = _settings(monkeypatch)
     jobs = [make_job()]
@@ -168,8 +163,8 @@ def test_crowdai_selection_respects_offered_jobs_only(monkeypatch):
 
 def test_crowdai_cannot_promote_low_scoring_job(monkeypatch):
     """Model 'selected' dese bile düşük puanlı ilan 'selected' olamaz."""
-    from crowdai_client import CrowdAIClient
-    from selection import select_jobs
+    from jobmatch.integrations.crowdai import CrowdAIClient
+    from jobmatch.automation.selection import select_jobs
 
     settings = _settings(monkeypatch)
     jobs = [make_unrelated_job()]
@@ -206,8 +201,8 @@ def test_crowdai_cannot_promote_low_scoring_job(monkeypatch):
 
 def test_crowdai_reason_with_unverifiable_skill_is_flagged(monkeypatch):
     """Model gerekçesi CV dışı yetkinlik uydurursa gerekçe reddedilir."""
-    from crowdai_client import CrowdAIClient
-    from selection import select_jobs
+    from jobmatch.integrations.crowdai import CrowdAIClient
+    from jobmatch.automation.selection import select_jobs
 
     settings = _settings(monkeypatch)
     jobs = [make_job()]
@@ -243,8 +238,8 @@ def test_crowdai_reason_with_unverifiable_skill_is_flagged(monkeypatch):
 
 
 def test_crowdai_selection_falls_back_to_local_on_error(monkeypatch):
-    from crowdai_client import CrowdAIClient
-    from selection import select_jobs
+    from jobmatch.integrations.crowdai import CrowdAIClient
+    from jobmatch.automation.selection import select_jobs
 
     settings = _settings(monkeypatch)
 
@@ -263,7 +258,7 @@ def test_crowdai_selection_falls_back_to_local_on_error(monkeypatch):
 # Otomatik toplayıcı
 # --------------------------------------------------------------------------- #
 def test_collector_config_round_trip(storage):
-    from collector import AutoCollector
+    from jobmatch.automation.collector import AutoCollector
 
     collector = AutoCollector(storage=storage)
     assert collector.config().enabled is False
@@ -288,8 +283,8 @@ def test_collector_config_round_trip(storage):
 
 def test_collector_uses_env_defaults_when_nothing_stored(storage, monkeypatch):
     """Kayıtlı ayar yokken ortam değişkenleri varsayılan olarak kullanılır."""
-    from collector import AutoCollector
-    from config import load_settings
+    from jobmatch.automation.collector import AutoCollector
+    from jobmatch.core.config import load_settings
 
     monkeypatch.setenv("AUTO_COLLECT_INTERVAL_MINUTES", "45")
     monkeypatch.setenv("AUTO_COLLECT_QUERY", "python")
@@ -310,8 +305,8 @@ def test_collector_uses_env_defaults_when_nothing_stored(storage, monkeypatch):
 
 def test_collector_live_requires_env_switch(storage, monkeypatch):
     """Panelde canlı çekim açık olsa bile SCRAPER_LIVE_ENABLED=false ise çekilmez."""
-    from collector import AutoCollector
-    from config import load_settings
+    from jobmatch.automation.collector import AutoCollector
+    from jobmatch.core.config import load_settings
 
     monkeypatch.setenv("SCRAPER_LIVE_ENABLED", "false")
     collector = AutoCollector(storage=storage, settings=load_settings())
@@ -324,7 +319,7 @@ def test_collector_live_requires_env_switch(storage, monkeypatch):
 
 
 def test_collector_run_records_history_and_selects(storage):
-    from collector import AutoCollector
+    from jobmatch.automation.collector import AutoCollector
 
     collector = AutoCollector(storage=storage)
     collector.update_config(
@@ -343,7 +338,7 @@ def test_collector_run_records_history_and_selects(storage):
 
 def test_collector_run_selects_jobs_against_base_cv(storage):
     """Otomatik döngü, toplanan ilanları CV'ye göre seçer ve uymayanları atlar."""
-    from collector import AutoCollector
+    from jobmatch.automation.collector import AutoCollector
 
     collector = AutoCollector(storage=storage)
     collector.update_config(
@@ -365,7 +360,7 @@ def test_collector_run_selects_jobs_against_base_cv(storage):
 
 
 def test_collector_start_stop_lifecycle(storage):
-    from collector import AutoCollector
+    from jobmatch.automation.collector import AutoCollector
 
     collector = AutoCollector(storage=storage)
     collector.update_config(AutoCollectConfig(enabled=True, interval_minutes=60))
@@ -378,7 +373,7 @@ def test_collector_start_stop_lifecycle(storage):
 
 
 def test_collector_status_shape(storage):
-    from collector import AutoCollector
+    from jobmatch.automation.collector import AutoCollector
 
     collector = AutoCollector(storage=storage)
     status = collector.status()
@@ -472,11 +467,11 @@ def test_api_openapi_contains_automation_endpoints(client):
 def _live_collector(storage, monkeypatch, payload):
     import httpx
 
-    from collector import AutoCollector
-    from config import load_settings
-    from Scraper import ScraperService
+    from jobmatch.automation.collector import AutoCollector
+    from jobmatch.core.config import load_settings
+    from jobmatch.sources.scraper import ScraperService
 
-    from proxy_pool import ProxyPool
+    from jobmatch.sources.proxy_pool import ProxyPool
 
     monkeypatch.setenv("SCRAPER_LIVE_ENABLED", "true")
     monkeypatch.setenv("SCRAPER_SOURCES", "remotive")
@@ -540,7 +535,7 @@ def test_job_known_matches_external_id_or_hash(storage, demo_job):
 
 
 def test_collector_does_not_derive_queries_from_demo_cv(storage):
-    from collector import AutoCollector
+    from jobmatch.automation.collector import AutoCollector
 
     collector = AutoCollector(storage=storage)
     assert storage.get_base_cv("base").is_demo is True
@@ -558,7 +553,7 @@ def test_collector_does_not_derive_queries_from_demo_cv(storage):
 
 
 def test_collector_first_round_runs_soon_after_start(storage, monkeypatch):
-    from collector import AutoCollector
+    from jobmatch.automation.collector import AutoCollector
 
     collector = AutoCollector(storage=storage)
     collector.initial_delay_seconds = 0.05

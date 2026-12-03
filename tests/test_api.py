@@ -169,16 +169,10 @@ def test_manual_portal_package(client):
     assert any(section["key"] == "cover_letter" for section in package["sections"])
 
 
-def test_legacy_endpoints_still_work(client):
-    info = client.get("/api/info").json()
+def test_api_root_info(client):
+    info = client.get("/api").json()
     assert info["version"].startswith("2")
-
-    response = client.post(
-        "/api/ilan-ozel-cv",
-        json={"baslik": "Backend Geliştirici", "firma": "Nova", "aciklama": "Python FastAPI"},
-    )
-    assert response.status_code == 200
-    assert response.json()["cv_metni"]
+    assert info["docs"] == "/docs"
 
 
 def test_proxy_overview(client):

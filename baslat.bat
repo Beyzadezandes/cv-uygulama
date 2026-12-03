@@ -1,2 +1,3 @@
 @echo off
-powershell -ExecutionPolicy Bypass -File "%~dp0baslat.ps1" %*
+rem JobMatch'i kurar ve baslatir. Ayrintilar: scripts\baslat.ps1
+powershell -ExecutionPolicy Bypass -File "%~dp0scripts\baslat.ps1" %*

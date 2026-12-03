@@ -1,7 +1,7 @@
 """PDF'ten çıkmış (kırık satırlı) ve klasik düz metin CV'lerin ayrıştırılması."""
 from __future__ import annotations
 
-from reference_cv import parse_cv_text
+from jobmatch.cv.parser import parse_cv_text
 
 # PDF metin çıkarımına benzer: satır sonlarında boşluk, kırık satırlar, boş satır yok.
 PDF_STYLE_CV = """AYŞE ÖRNEK

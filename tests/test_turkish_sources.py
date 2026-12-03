@@ -5,8 +5,8 @@ from urllib.parse import parse_qs
 
 import httpx
 
-from job_sources import get_adapter, parse_html
-from storage import Storage
+from jobmatch.sources.html_sources import get_adapter, parse_html
+from jobmatch.core.storage import Storage
 from tests.test_scraper import _service
 
 KARIYERNET_HTML = """
@@ -166,7 +166,7 @@ KARIYER_KAPISI_PAYLOAD = [
 
 
 def test_kariyer_kapisi_api_request_and_parse():
-    from job_apis import _kariyer_kapisi_parse, get_api_source
+    from jobmatch.sources.api_sources import _kariyer_kapisi_parse, get_api_source
 
     source = get_api_source("kariyer_kapisi")
     assert get_adapter("kariyer_kapisi") is None  # artık HTML değil, JSON kaynak

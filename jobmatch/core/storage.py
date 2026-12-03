@@ -1,0 +1,816 @@
+"""SQLite depolama katmanı.
+
+Şemadaki beş varlık için CRUD sağlar:
+``base_cv``, ``job_postings``, ``job_analyses``, ``tailored_applications``,
+``dispatch_logs``. Alan adları `models.py` içindeki Pydantic modelleriyle birebir
+eşlenir; karmaşık alanlar JSON metni olarak saklanır.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence
+
+from jobmatch.core.models import (
+    ApplicationView,
+    BaseCV,
+    DispatchLog,
+    DispatchLogView,
+    JobAnalysis,
+    JobPosting,
+    JobSelection,
+    ScrapeRunView,
+    TailoredApplication,
+)
+from jobmatch.core.utils import job_fingerprint, utc_now
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS base_cv (
+    id                TEXT PRIMARY KEY,
+    full_name         TEXT NOT NULL DEFAULT '',
+    contact_info      TEXT NOT NULL DEFAULT '{}',
+    summary           TEXT NOT NULL DEFAULT '',
+    education         TEXT NOT NULL DEFAULT '[]',
+    experience        TEXT NOT NULL DEFAULT '[]',
+    projects          TEXT NOT NULL DEFAULT '[]',
+    skills            TEXT NOT NULL DEFAULT '[]',
+    certifications    TEXT NOT NULL DEFAULT '[]',
+    languages         TEXT NOT NULL DEFAULT '[]',
+    activities        TEXT NOT NULL DEFAULT '[]',
+    raw_text          TEXT NOT NULL DEFAULT '',
+    is_reference      INTEGER NOT NULL DEFAULT 1,
+    is_demo           INTEGER NOT NULL DEFAULT 0,
+    updated_at        TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS job_postings (
+    id             TEXT PRIMARY KEY,
+    source         TEXT NOT NULL,
+    external_id    TEXT NOT NULL DEFAULT '',
+    title          TEXT NOT NULL DEFAULT '',
+    company        TEXT NOT NULL DEFAULT '',
+    location       TEXT NOT NULL DEFAULT '',
+    employment_type TEXT NOT NULL DEFAULT '',
+    description    TEXT NOT NULL DEFAULT '',
+    apply_url      TEXT NOT NULL DEFAULT '',
+    content_hash   TEXT NOT NULL DEFAULT '',
+    status         TEXT NOT NULL DEFAULT 'new',
+    query          TEXT NOT NULL DEFAULT '',
+    is_demo        INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL DEFAULT '',
+    last_seen_at   TEXT NOT NULL DEFAULT '',
+    updated_at     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_job_postings_hash ON job_postings(content_hash);
+CREATE INDEX IF NOT EXISTS idx_job_postings_status ON job_postings(status);
+CREATE INDEX IF NOT EXISTS idx_job_postings_source ON job_postings(source);
+CREATE INDEX IF NOT EXISTS idx_job_postings_external ON job_postings(source, external_id);
+
+CREATE TABLE IF NOT EXISTS job_analyses (
+    id                 TEXT PRIMARY KEY,
+    job_id             TEXT NOT NULL,
+    match_score        INTEGER NOT NULL DEFAULT 0,
+    matched_skills     TEXT NOT NULL DEFAULT '[]',
+    gap_skills         TEXT NOT NULL DEFAULT '[]',
+    fit_summary        TEXT NOT NULL DEFAULT '',
+    recommended_action TEXT NOT NULL DEFAULT 'tailor_and_review',
+    created_at         TEXT NOT NULL DEFAULT '',
+    provider           TEXT NOT NULL DEFAULT 'local',
+    model              TEXT NOT NULL DEFAULT '',
+    evidence           TEXT NOT NULL DEFAULT '[]',
+    unverified_claims  TEXT NOT NULL DEFAULT '[]',
+    integrity_notes    TEXT NOT NULL DEFAULT '[]',
+    job_hash           TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (job_id) REFERENCES job_postings(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_job_analyses_job ON job_analyses(job_id);
+
+CREATE TABLE IF NOT EXISTS tailored_applications (
+    id                  TEXT PRIMARY KEY,
+    job_id              TEXT NOT NULL,
+    tailored_cv_text    TEXT NOT NULL DEFAULT '',
+    tailored_cv_structured TEXT NOT NULL DEFAULT '{}',
+    cover_letter        TEXT NOT NULL DEFAULT '',
+    grounding_audit     TEXT NOT NULL DEFAULT '[]',
+    approval_status     TEXT NOT NULL DEFAULT 'pending',
+    approved_at         TEXT,
+    content_fingerprint TEXT,
+    provider            TEXT NOT NULL DEFAULT 'local',
+    model               TEXT NOT NULL DEFAULT '',
+    integrity           TEXT NOT NULL DEFAULT '{}',
+    created_at          TEXT NOT NULL DEFAULT '',
+    updated_at          TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (job_id) REFERENCES job_postings(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_tailored_job ON tailored_applications(job_id);
+
+CREATE TABLE IF NOT EXISTS dispatch_logs (
+    id                     TEXT PRIMARY KEY,
+    application_id         TEXT NOT NULL,
+    channel                TEXT NOT NULL,
+    recipient_or_endpoint  TEXT NOT NULL DEFAULT '',
+    delivery_status        TEXT NOT NULL DEFAULT 'queued',
+    response_payload       TEXT NOT NULL DEFAULT '{}',
+    message_id             TEXT NOT NULL DEFAULT '',
+    dispatched_at          TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (application_id) REFERENCES tailored_applications(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_dispatch_app ON dispatch_logs(application_id);
+
+-- Panelden yönetilen çalışma zamanı ayarları (proxy havuzu vb.).
+CREATE TABLE IF NOT EXISTS app_settings (
+    key        TEXT PRIMARY KEY,
+    value      TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+-- 6) Yapay zekâ destekli CV uygunluğu seçimi.
+CREATE TABLE IF NOT EXISTS job_selections (
+    id             TEXT PRIMARY KEY,
+    job_id         TEXT NOT NULL,
+    verdict        TEXT NOT NULL DEFAULT 'review',
+    match_score    INTEGER NOT NULL DEFAULT 0,
+    rank           INTEGER NOT NULL DEFAULT 0,
+    reasons        TEXT NOT NULL DEFAULT '[]',
+    matched_skills TEXT NOT NULL DEFAULT '[]',
+    gap_skills     TEXT NOT NULL DEFAULT '[]',
+    provider       TEXT NOT NULL DEFAULT 'local',
+    model          TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_job_selections_job ON job_selections(job_id);
+
+-- Otomatik ilan toplama çalışma geçmişi.
+CREATE TABLE IF NOT EXISTS scrape_runs (
+    id         TEXT PRIMARY KEY,
+    trigger    TEXT NOT NULL DEFAULT 'manual',
+    started_at TEXT NOT NULL DEFAULT '',
+    finished_at TEXT NOT NULL DEFAULT '',
+    mode       TEXT NOT NULL DEFAULT 'seed',
+    sources    TEXT NOT NULL DEFAULT '[]',
+    query      TEXT NOT NULL DEFAULT '',
+    fetched    INTEGER NOT NULL DEFAULT 0,
+    inserted   INTEGER NOT NULL DEFAULT 0,
+    duplicates INTEGER NOT NULL DEFAULT 0,
+    updated    INTEGER NOT NULL DEFAULT 0,
+    notes      TEXT NOT NULL DEFAULT '[]',
+    analyzed   INTEGER NOT NULL DEFAULT 0,
+    selected   INTEGER NOT NULL DEFAULT 0,
+    errors     TEXT NOT NULL DEFAULT '[]',
+    status     TEXT NOT NULL DEFAULT 'ok'
+);
+CREATE INDEX IF NOT EXISTS idx_scrape_runs_started ON scrape_runs(started_at);
+"""
+
+#: Eski veritabanlarına sonradan eklenen sütunlar: (tablo, sütun, tanım).
+#: `CREATE TABLE IF NOT EXISTS` var olan tabloya sütun eklemez; bu liste eksikleri tamamlar.
+_MIGRATIONS = (
+    ("job_postings", "last_seen_at", "TEXT NOT NULL DEFAULT ''"),
+    ("job_postings", "updated_at", "TEXT NOT NULL DEFAULT ''"),
+    ("scrape_runs", "updated", "INTEGER NOT NULL DEFAULT 0"),
+    ("scrape_runs", "notes", "TEXT NOT NULL DEFAULT '[]'"),
+    ("job_analyses", "job_hash", "TEXT NOT NULL DEFAULT ''"),
+    ("base_cv", "activities", "TEXT NOT NULL DEFAULT '[]'"),
+)
+
+_JSON_FIELDS = {
+    "notes",
+    "contact_info",
+    "education",
+    "experience",
+    "projects",
+    "skills",
+    "certifications",
+    "languages",
+    "activities",
+    "matched_skills",
+    "gap_skills",
+    "evidence",
+    "unverified_claims",
+    "integrity_notes",
+    "tailored_cv_structured",
+    "grounding_audit",
+    "integrity",
+    "response_payload",
+    "reasons",
+    "sources",
+    "errors",
+}
+
+_BOOL_FIELDS = {"is_reference", "is_demo"}
+
+
+class Storage:
+    """SQLite bağlantı yöneticisi ve varlık CRUD işlemleri."""
+
+    def __init__(self, db_path: Path | str) -> None:
+        self.db_path = Path(db_path)
+        if str(self.db_path) != ":memory:":
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self.init_schema()
+
+    # ------------------------------------------------------------------ #
+    # Bağlantı / şema
+    # ------------------------------------------------------------------ #
+    def init_schema(self) -> None:
+        with self._lock:
+            self._conn.executescript(SCHEMA)
+            self._migrate()
+            self._conn.commit()
+
+    def _migrate(self) -> None:
+        """Eski şemalı veritabanlarına eksik sütunları ekler (veri kaybı olmaz)."""
+        for table, column, definition in _MIGRATIONS:
+            existing = {row[1] for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        # Mevcut ilanlar için görülme tarihini oluşturma tarihiyle doldur.
+        self._conn.execute(
+            "UPDATE job_postings SET last_seen_at = created_at WHERE last_seen_at = '' AND created_at != ''"
+        )
+
+    @contextmanager
+    def _cursor(self) -> Iterator[sqlite3.Cursor]:
+        with self._lock:
+            cursor = self._conn.cursor()
+            try:
+                yield cursor
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+            finally:
+                cursor.close()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    # ------------------------------------------------------------------ #
+    # Satır <-> model dönüşümleri
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
+        data: Dict[str, Any] = {}
+        for key in row.keys():
+            value = row[key]
+            if key in _JSON_FIELDS:
+                try:
+                    data[key] = json.loads(value) if value else ({} if key in {"contact_info", "tailored_cv_structured", "integrity", "response_payload"} else [])
+                except (TypeError, ValueError):
+                    data[key] = {}
+            elif key in _BOOL_FIELDS:
+                data[key] = bool(value)
+            else:
+                data[key] = value
+        return data
+
+    @staticmethod
+    def _model_to_row(model: Dict[str, Any]) -> Dict[str, Any]:
+        row: Dict[str, Any] = {}
+        for key, value in model.items():
+            if key in _JSON_FIELDS:
+                row[key] = json.dumps(value, ensure_ascii=False)
+            elif key in _BOOL_FIELDS:
+                row[key] = 1 if value else 0
+            elif key is None:
+                row[key] = None
+            else:
+                row[key] = value
+        return row
+
+    def _table_columns(self, table: str) -> List[str]:
+        """Tablonun gerçek sütun listesi (hesaplanan alanları elemek için)."""
+        with self._cursor() as cursor:
+            rows = cursor.execute(f"PRAGMA table_info({table})").fetchall()
+        return [row["name"] for row in rows]
+
+    def _insert(self, table: str, model: Dict[str, Any]) -> None:
+        allowed = set(self._table_columns(table))
+        row = {key: value for key, value in self._model_to_row(model).items() if key in allowed}
+        columns = ", ".join(row.keys())
+        placeholders = ", ".join(f":{key}" for key in row)
+        with self._cursor() as cursor:
+            cursor.execute(f"INSERT INTO {table} ({columns}) VALUES ({placeholders})", row)
+
+    def _update(self, table: str, model: Dict[str, Any], key: str = "id") -> None:
+        allowed = set(self._table_columns(table))
+        row = {key_: value for key_, value in self._model_to_row(model).items() if key_ in allowed}
+        row.pop(key, None)
+        if not row:
+            return
+        assignments = ", ".join(f"{col} = :{col}" for col in row)
+        with self._cursor() as cursor:
+            cursor.execute(f"UPDATE {table} SET {assignments} WHERE {key} = :__key", {**row, "__key": model[key]})
+
+    def _select(self, table: str, where: str = "", params: Sequence[Any] = (), order: str = "") -> List[Dict[str, Any]]:
+        sql = f"SELECT * FROM {table}"
+        if where:
+            sql += f" WHERE {where}"
+        if order:
+            sql += f" ORDER BY {order}"
+        with self._cursor() as cursor:
+            rows = cursor.execute(sql, tuple(params)).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
+    # ------------------------------------------------------------------ #
+    # base_cv
+    # ------------------------------------------------------------------ #
+    def get_base_cv(self, cv_id: str = "base") -> Optional[BaseCV]:
+        rows = self._select("base_cv", "id = ?", (cv_id,))
+        return BaseCV(**rows[0]) if rows else None
+
+    def save_base_cv(self, cv: BaseCV) -> BaseCV:
+        payload = cv.model_dump()
+        payload["updated_at"] = utc_now()
+        with self._cursor() as cursor:
+            cursor.execute("SELECT 1 FROM base_cv WHERE id = ?", (payload["id"],))
+            exists = cursor.fetchone() is not None
+        if exists:
+            self._update("base_cv", payload)
+        else:
+            self._insert("base_cv", payload)
+        return self.get_base_cv(payload["id"]) or cv
+
+    # ------------------------------------------------------------------ #
+    # job_postings
+    # ------------------------------------------------------------------ #
+    def insert_job(self, job: JobPosting) -> JobPosting:
+        if not job.last_seen_at:
+            job.last_seen_at = job.created_at or utc_now()
+        self._insert("job_postings", job.model_dump())
+        return job
+
+    def update_job(self, job: JobPosting) -> JobPosting:
+        self._update("job_postings", job.model_dump())
+        return job
+
+    def get_job(self, job_id: str) -> Optional[JobPosting]:
+        rows = self._select("job_postings", "id = ?", (job_id,))
+        return JobPosting(**rows[0]) if rows else None
+
+    def list_jobs(
+        self,
+        *,
+        sources: Optional[Iterable[str]] = None,
+        statuses: Optional[Iterable[str]] = None,
+        min_score: Optional[int] = None,
+        query: str = "",
+        limit: int = 200,
+        offset: int = 0,
+    ) -> List[JobPosting]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if sources:
+            source_list = list(sources)
+            if source_list:
+                clauses.append("source IN (" + ",".join("?" for _ in source_list) + ")")
+                params.extend(source_list)
+        if statuses:
+            status_list = list(statuses)
+            if status_list:
+                clauses.append("status IN (" + ",".join("?" for _ in status_list) + ")")
+                params.extend(status_list)
+        if query:
+            clauses.append("(lower(title) LIKE ? OR lower(company) LIKE ? OR lower(description) LIKE ?)")
+            like = f"%{query.lower()}%"
+            params.extend([like, like, like])
+        where = " AND ".join(clauses) if clauses else ""
+
+        if min_score is not None:
+            sql = f"""
+                SELECT j.* FROM job_postings j
+                LEFT JOIN job_analyses a ON a.id = (
+                    SELECT id FROM job_analyses WHERE job_id = j.id ORDER BY created_at DESC LIMIT 1
+                )
+                {('WHERE ' + where + ' AND ') if where else 'WHERE '}
+                a.match_score >= ?
+                ORDER BY COALESCE(a.match_score, 0) DESC, j.created_at DESC
+                LIMIT ? OFFSET ?
+            """
+            params = params + [min_score, limit, offset]
+            with self._cursor() as cursor:
+                rows = cursor.execute(sql, tuple(params)).fetchall()
+            return [JobPosting(**self._row_to_dict(row)) for row in rows]
+
+        rows = self._select("job_postings", where, params, order="created_at DESC, rowid DESC")
+        window = rows[offset : offset + limit]
+        return [JobPosting(**row) for row in window]
+
+    def source_job_stats(self) -> Dict[str, Dict[str, Any]]:
+        """Gerçek (demo olmayan) ilanlar için kaynak başına adet ve son görülme zamanı."""
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                "SELECT source, COUNT(*) AS c, MAX(last_seen_at) AS seen FROM job_postings "
+                "WHERE is_demo = 0 GROUP BY source"
+            ).fetchall()
+        return {row["source"]: {"count": int(row["c"]), "last_seen_at": row["seen"] or ""} for row in rows}
+
+    def count_jobs(self, statuses: Optional[Iterable[str]] = None) -> int:
+        if statuses:
+            status_list = list(statuses)
+            placeholders = ",".join("?" for _ in status_list)
+            with self._cursor() as cursor:
+                row = cursor.execute(
+                    f"SELECT COUNT(*) AS c FROM job_postings WHERE status IN ({placeholders})", tuple(status_list)
+                ).fetchone()
+        else:
+            with self._cursor() as cursor:
+                row = cursor.execute("SELECT COUNT(*) AS c FROM job_postings").fetchone()
+        return int(row["c"]) if row else 0
+
+    def job_exists_by_hash(self, content_hash: str) -> bool:
+        if not content_hash:
+            return False
+        with self._cursor() as cursor:
+            row = cursor.execute(
+                "SELECT 1 FROM job_postings WHERE content_hash = ? LIMIT 1", (content_hash,)
+            ).fetchone()
+        return row is not None
+
+    def job_known(self, source: str, external_id: str = "", content_hash: str = "") -> bool:
+        """İlan daha önce kaydedildi mi? (kaynak+dış kimlik veya içerik özeti ile)."""
+        with self._cursor() as cursor:
+            if external_id:
+                row = cursor.execute(
+                    "SELECT 1 FROM job_postings WHERE source = ? AND external_id = ? LIMIT 1",
+                    (source, external_id),
+                ).fetchone()
+                if row is not None:
+                    return True
+            if content_hash:
+                row = cursor.execute(
+                    "SELECT 1 FROM job_postings WHERE content_hash = ? LIMIT 1", (content_hash,)
+                ).fetchone()
+                if row is not None:
+                    return True
+        return False
+
+    def find_job_by_external(self, source: str, external_id: str) -> Optional[JobPosting]:
+        rows = self._select("job_postings", "source = ? AND external_id = ?", (source, external_id))
+        return JobPosting(**rows[0]) if rows else None
+
+    def set_job_status(self, job_id: str, status: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute("UPDATE job_postings SET status = ? WHERE id = ?", (status, job_id))
+
+    def set_job_status_if(self, job_id: str, status: str, allowed_from: Iterable[str]) -> bool:
+        """Durumu yalnızca mevcut durum `allowed_from` içindeyse değiştirir.
+
+        Otomatik seçim, kullanıcının zaten ilerlettiği (tailored/approved/submitted)
+        bir ilanı yanlışlıkla `skipped` yapmasın diye kullanılır.
+        """
+        states = list(allowed_from)
+        if not states:
+            return False
+        placeholders = ",".join("?" for _ in states)
+        with self._cursor() as cursor:
+            cursor.execute(
+                f"UPDATE job_postings SET status = ? WHERE id = ? AND status IN ({placeholders})",
+                (status, job_id, *states),
+            )
+            return cursor.rowcount > 0
+
+    def refresh_job_from_source(
+        self, source: str, external_id: str, fields: Dict[str, str], *, update_description: bool
+    ) -> Optional[tuple[JobPosting, bool]]:
+        """Kayıtlı ilanı kaynaktaki güncel bilgiyle yerinde günceller.
+
+        Dönüş: `(ilan, değişti_mi)`; ilan kayıtlı değilse `None`. Her çağrıda
+        `last_seen_at` yenilenir; yalnızca içerik gerçekten değiştiyse `updated_at`
+        da yenilenir. Boş değerler mevcut bilgiyi silmez.
+        """
+        if not external_id:
+            return None
+        rows = self._select("job_postings", "source = ? AND external_id = ?", (source, external_id))
+        if not rows:
+            return None
+        job = JobPosting(**rows[0])
+        now = utc_now()
+        changes: Dict[str, str] = {}
+        # apply_url kayıt sırasında normalize edildiği (deep_links) için kaynaktaki ham
+        # adresle karşılaştırılırsa her çekimde "değişti" görünür; yalnızca boşsa doldurulur.
+        editable = ["title", "company", "location", "employment_type"]
+        if not job.apply_url:
+            editable.append("apply_url")
+        if update_description:
+            editable.append("description")
+        for name in editable:
+            value = (fields.get(name) or "").strip()
+            if value and value != getattr(job, name):
+                changes[name] = value
+        if changes and fields.get("content_hash"):
+            changes["content_hash"] = fields["content_hash"]
+        job_changed = bool(changes)
+        assignments = dict(changes)
+        assignments["last_seen_at"] = now
+        if job_changed:
+            assignments["updated_at"] = now
+        columns = ", ".join(f"{name} = ?" for name in assignments)
+        with self._cursor() as cursor:
+            cursor.execute(
+                f"UPDATE job_postings SET {columns} WHERE id = ?", (*assignments.values(), job.id)
+            )
+        refreshed = self.get_job(job.id) or job
+        return refreshed, job_changed
+
+    def touch_jobs_seen(self, job_ids: Iterable[str]) -> None:
+        ids = list(job_ids)
+        if not ids:
+            return
+        now = utc_now()
+        with self._cursor() as cursor:
+            cursor.executemany(
+                "UPDATE job_postings SET last_seen_at = ? WHERE id = ?", [(now, job_id) for job_id in ids]
+            )
+
+    def delete_demo_jobs(self, keep_with_applications: bool = False) -> int:
+        """Demo ilanları ve bağlı analiz/seçim kayıtlarını siler.
+
+        `keep_with_applications=True` ise kullanıcının üzerinde başvuru hazırladığı
+        demo ilanlara dokunulmaz (otomatik temizlik için güvenli mod).
+        """
+        with self._cursor() as cursor:
+            rows = cursor.execute("SELECT id FROM job_postings WHERE is_demo = 1").fetchall()
+            ids = [row[0] for row in rows]
+            if keep_with_applications and ids:
+                marks = ",".join("?" for _ in ids)
+                busy = {
+                    row[0]
+                    for row in cursor.execute(
+                        f"SELECT DISTINCT job_id FROM tailored_applications WHERE job_id IN ({marks})", ids
+                    ).fetchall()
+                }
+                ids = [job_id for job_id in ids if job_id not in busy]
+            for job_id in ids:
+                cursor.execute("DELETE FROM job_selections WHERE job_id = ?", (job_id,))
+                cursor.execute("DELETE FROM job_postings WHERE id = ?", (job_id,))  # analizler CASCADE
+        return len(ids)
+
+    def delete_job(self, job_id: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM job_postings WHERE id = ?", (job_id,))
+
+    # ------------------------------------------------------------------ #
+    # job_analyses
+    # ------------------------------------------------------------------ #
+    def insert_analysis(self, analysis: JobAnalysis) -> JobAnalysis:
+        if not analysis.job_hash:
+            job = self.get_job(analysis.job_id)
+            if job is not None:
+                analysis.job_hash = job_fingerprint(job.title, job.company, job.location, job.description)
+        self._insert("job_analyses", analysis.model_dump())
+        return analysis
+
+    def latest_analysis(self, job_id: str) -> Optional[JobAnalysis]:
+        rows = self._select("job_analyses", "job_id = ?", (job_id,), order="created_at DESC, rowid DESC")
+        return JobAnalysis(**rows[0]) if rows else None
+
+    def list_analyses(self, job_ids: Optional[Iterable[str]] = None) -> List[JobAnalysis]:
+        if job_ids:
+            ids = list(job_ids)
+            placeholders = ",".join("?" for _ in ids)
+            rows = self._select("job_analyses", f"job_id IN ({placeholders})", ids, order="created_at DESC")
+        else:
+            rows = self._select("job_analyses", order="created_at DESC")
+        return [JobAnalysis(**row) for row in rows]
+
+    def latest_analyses_map(self) -> Dict[str, JobAnalysis]:
+        rows = self._select("job_analyses", order="created_at DESC, rowid DESC")
+        result: Dict[str, JobAnalysis] = {}
+        for row in rows:
+            analysis = JobAnalysis(**row)
+            result.setdefault(analysis.job_id, analysis)
+        return result
+
+    # ------------------------------------------------------------------ #
+    # tailored_applications
+    # ------------------------------------------------------------------ #
+    def insert_application(self, application: TailoredApplication) -> TailoredApplication:
+        self._insert("tailored_applications", application.model_dump())
+        return application
+
+    def update_application(self, application: TailoredApplication) -> TailoredApplication:
+        payload = application.model_dump()
+        payload["updated_at"] = utc_now()
+        self._update("tailored_applications", payload)
+        return application
+
+    def get_application(self, application_id: str) -> Optional[TailoredApplication]:
+        rows = self._select("tailored_applications", "id = ?", (application_id,))
+        return TailoredApplication(**rows[0]) if rows else None
+
+    def application_for_job(self, job_id: str) -> Optional[TailoredApplication]:
+        rows = self._select(
+            "tailored_applications", "job_id = ?", (job_id,), order="created_at DESC, rowid DESC"
+        )
+        return TailoredApplication(**rows[0]) if rows else None
+
+    def list_applications(self, approval_status: Optional[str] = None) -> List[TailoredApplication]:
+        if approval_status:
+            rows = self._select(
+                "tailored_applications",
+                "approval_status = ?",
+                (approval_status,),
+                order="updated_at DESC, rowid DESC",
+            )
+        else:
+            rows = self._select("tailored_applications", order="updated_at DESC, rowid DESC")
+        return [TailoredApplication(**row) for row in rows]
+
+    # ------------------------------------------------------------------- #
+    # dispatch_logs
+    # ------------------------------------------------------------------- #
+    def insert_dispatch_log(self, log: DispatchLog) -> DispatchLog:
+        self._insert("dispatch_logs", log.model_dump())
+        return log
+
+    def update_dispatch_log(self, log: DispatchLog) -> DispatchLog:
+        self._update("dispatch_logs", log.model_dump())
+        return log
+
+    def list_dispatch_logs(
+        self,
+        *,
+        application_id: Optional[str] = None,
+        channel: Optional[str] = None,
+        delivery_status: Optional[str] = None,
+        limit: int = 200,
+    ) -> List[DispatchLog]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if application_id:
+            clauses.append("application_id = ?")
+            params.append(application_id)
+        if channel:
+            clauses.append("channel = ?")
+            params.append(channel)
+        if delivery_status:
+            clauses.append("delivery_status = ?")
+            params.append(delivery_status)
+        where = " AND ".join(clauses) if clauses else ""
+        rows = self._select("dispatch_logs", where, params, order="dispatched_at DESC, rowid DESC")
+        return [DispatchLog(**row) for row in rows[:limit]]
+
+    def get_dispatch_log(self, log_id: str) -> Optional[DispatchLog]:
+        rows = self._select("dispatch_logs", "id = ?", (log_id,))
+        return DispatchLog(**rows[0]) if rows else None
+
+    # ------------------------------------------------------------------ #
+    # job_selections
+    # ------------------------------------------------------------------ #
+    def insert_selection(self, selection: JobSelection) -> JobSelection:
+        self._insert("job_selections", selection.model_dump())
+        return selection
+
+    def upsert_selection(self, selection: JobSelection) -> JobSelection:
+        """Aynı ilan için yeni seçimi yazar (önceki kayıt silinir)."""
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM job_selections WHERE job_id = ?", (selection.job_id,))
+        self._insert("job_selections", selection.model_dump())
+        return selection
+
+    def latest_selection(self, job_id: str) -> Optional[JobSelection]:
+        rows = self._select(
+            "job_selections", "job_id = ?", (job_id,), order="created_at DESC, rowid DESC"
+        )
+        return JobSelection(**rows[0]) if rows else None
+
+    def list_selections(
+        self,
+        *,
+        verdicts: Optional[Iterable[str]] = None,
+        job_ids: Optional[Iterable[str]] = None,
+        limit: int = 200,
+    ) -> List[JobSelection]:
+        clauses: List[str] = []
+        params: List[Any] = []
+        if verdicts:
+            verdict_list = list(verdicts)
+            clauses.append("verdict IN (" + ",".join("?" for _ in verdict_list) + ")")
+            params.extend(verdict_list)
+        if job_ids:
+            id_list = list(job_ids)
+            clauses.append("job_id IN (" + ",".join("?" for _ in id_list) + ")")
+            params.extend(id_list)
+        where = " AND ".join(clauses) if clauses else ""
+        rows = self._select(
+            "job_selections", where, params, order="rank ASC, match_score DESC, created_at DESC"
+        )
+        return [JobSelection(**row) for row in rows[:limit]]
+
+    def selected_job_ids(self) -> List[str]:
+        rows = self._select("job_selections", "verdict IN ('selected','review')", order="")
+        return [row["job_id"] for row in rows]
+
+    def selection_views(self, selections: List[JobSelection]) -> List[JobSelection]:
+        """Seçimlere ilan bilgilerini ekler."""
+        views: List[JobSelection] = []
+        for selection in selections:
+            job = self.get_job(selection.job_id)
+            payload = selection.model_dump()
+            payload.update(
+                {
+                    "job_title": job.title if job else "",
+                    "job_company": job.company if job else "",
+                    "job_source": job.source if job else "",
+                    "apply_url": job.apply_url if job else "",
+                }
+            )
+            views.append(JobSelection(**payload))
+        return views
+
+    # ------------------------------------------------------------------ #
+    # scrape_runs (otomatik toplama geçmişi)
+    # ------------------------------------------------------------------ #
+    def insert_scrape_run(self, run: "ScrapeRunView") -> "ScrapeRunView":
+        self._insert("scrape_runs", run.model_dump())
+        return run
+
+    def list_scrape_runs(self, limit: int = 50) -> List["ScrapeRunView"]:
+        rows = self._select("scrape_runs", order="started_at DESC, rowid DESC")
+        return [ScrapeRunView(**row) for row in rows[:limit]]
+
+    def latest_scrape_run(self) -> Optional["ScrapeRunView"]:
+        rows = self._select("scrape_runs", order="started_at DESC, rowid DESC")
+        return ScrapeRunView(**rows[0]) if rows else None
+
+    # ------------------------------------------------------------------ #
+    # app_settings (panelden yönetilen çalışma zamanı ayarları)
+    # ------------------------------------------------------------------ #
+    def get_setting(self, key: str, default: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        rows = self._select("app_settings", "key = ?", (key,))
+        if not rows:
+            return dict(default or {})
+        raw = rows[0].get("value")
+        try:
+            payload = json.loads(raw) if raw else {}
+        except (TypeError, ValueError):
+            payload = {}
+        return payload if isinstance(payload, dict) else dict(default or {})
+
+    def set_setting(self, key: str, value: Dict[str, Any]) -> Dict[str, Any]:
+        payload = json.dumps(value, ensure_ascii=False)
+        with self._cursor() as cursor:
+            cursor.execute("SELECT 1 FROM app_settings WHERE key = ?", (key,))
+            exists = cursor.fetchone() is not None
+        if exists:
+            with self._cursor() as cursor:
+                cursor.execute(
+                    "UPDATE app_settings SET value = ?, updated_at = ? WHERE key = ?",
+                    (payload, utc_now(), key),
+                )
+        else:
+            with self._cursor() as cursor:
+                cursor.execute(
+                    "INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)",
+                    (key, payload, utc_now()),
+                )
+        return value
+
+    def delete_setting(self, key: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM app_settings WHERE key = ?", (key,))
+
+    # ------------------------------------------------------------------ #
+    # Birleşik görünümler
+    # ------------------------------------------------------------------ #
+    def application_views(self, applications: List[TailoredApplication]) -> List[ApplicationView]:
+        views: List[ApplicationView] = []
+        for application in applications:
+            job = self.get_job(application.job_id)
+            analysis = self.latest_analysis(application.job_id)
+            views.append(
+                ApplicationView(
+                    **application.model_dump(),
+                    job_title=job.title if job else "",
+                    job_company=job.company if job else "",
+                    job_source=job.source if job else "",
+                    apply_url=job.apply_url if job else "",
+                    match_score=analysis.match_score if analysis else None,
+                )
+            )
+        return views
+
+    def dispatch_log_views(self, logs: List[DispatchLog]) -> List[DispatchLogView]:
+        views: List[DispatchLogView] = []
+        for log in logs:
+            application = self.get_application(log.application_id)
+            job = self.get_job(application.job_id) if application else None
+            views.append(
+                DispatchLogView(
+                    **log.model_dump(),
+                    job_title=job.title if job else "",
+                    job_company=job.company if job else "",
+                    application_approval_status=application.approval_status if application else None,
+                )
+            )
+        return views

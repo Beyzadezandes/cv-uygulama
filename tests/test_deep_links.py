@@ -1,12 +1,10 @@
 """Başvuru bağlantısı (deep link) testleri."""
 from __future__ import annotations
 
-from deep_links import (
+from jobmatch.sources.deep_links import (
     apply_tracking,
     build_search_fallback,
-    extract_apply_url,
     extract_recipient_email,
-    ilan_baglantisi_hazirla,
     is_direct_apply_url,
     normalize_url,
     prepare_apply_link,
@@ -75,8 +73,3 @@ def test_apply_tracking_adds_utm():
 def test_build_search_fallback_contains_terms():
     url = build_search_fallback("linkedin", "Data Analyst", "Marmara")
     assert "Data+Analyst" in url
-
-
-def test_legacy_wrapper_returns_url():
-    url = ilan_baglantisi_hazirla("https://www.kariyer.net/ilan/x", "Başlık", "Firma", "kariyer.net")
-    assert url.startswith("https://")
