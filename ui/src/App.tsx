@@ -1,5 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import Dashboard from './components/Dashboard'
 import JobFeed from './components/JobFeed'
+import {
+  IconBolt,
+  IconBook,
+  IconBriefcase,
+  IconCheckCircle,
+  IconDashboard,
+  IconMenu,
+  IconMoon,
+  IconSearch,
+  IconShield,
+  IconSparkles,
+  IconSun,
+  IconUser,
+} from './components/icons'
 import ReferenceCv from './components/ReferenceCv'
 import Studio from './components/Studio'
 import Approval from './components/Approval'
@@ -18,16 +33,34 @@ import type {
   TailoredApplication,
 } from './types'
 
-type SectionKey = 'jobs' | 'basecv' | 'studio' | 'approval' | 'proxy' | 'automation'
+type SectionKey = 'overview' | 'jobs' | 'basecv' | 'studio' | 'approval' | 'proxy' | 'automation'
 
-const NAV: { key: SectionKey; label: string; hint: string }[] = [
-  { key: 'jobs', label: 'İlan Akışı ve Analiz', hint: 'Kaynak filtreleri, uyum skoru, içerik üretimi' },
-  { key: 'basecv', label: 'Referans Ana CV', hint: 'Değişmez referans özgeçmiş' },
-  { key: 'studio', label: 'Dinamik CV & Kapak Yazısı Stüdyosu', hint: 'Editörler ve doğrulama notları' },
-  { key: 'approval', label: 'Onay ve Başvuru (İlan Linki)', hint: 'İnsan onayı ve başvuru kayıtları' },
-  { key: 'proxy', label: 'Proxy & Scraper Ayarları', hint: 'Havuz, hız, loglar' },
-  { key: 'automation', label: 'Otomatik Toplama & AI Seçim', hint: 'Zamanlayıcı, eşikler, seçim geçmişi' },
+const NAV_GROUPS: { title: string; items: { key: SectionKey; label: string; hint: string; icon: ReactNode }[] }[] = [
+  {
+    title: 'Genel',
+    items: [
+      { key: 'overview', label: 'Genel Bakış', hint: 'Özet, grafikler ve etkinlikler', icon: <IconDashboard /> },
+      { key: 'jobs', label: 'İlanlar', hint: 'Kaynak filtreleri, uyum skoru, içerik üretimi', icon: <IconBriefcase /> },
+    ],
+  },
+  {
+    title: 'Başvuru',
+    items: [
+      { key: 'basecv', label: 'Referans Ana CV', hint: 'Değişmez referans özgeçmiş', icon: <IconUser /> },
+      { key: 'studio', label: 'CV & Kapak Yazısı', hint: 'İlana özel CV ve kapak yazısı stüdyosu', icon: <IconSparkles /> },
+      { key: 'approval', label: 'Onay ve Başvuru', hint: 'İnsan onayı ve ilan linkinden başvuru', icon: <IconCheckCircle /> },
+    ],
+  },
+  {
+    title: 'Ayarlar',
+    items: [
+      { key: 'automation', label: 'Otomasyon & E-posta', hint: 'Zamanlayıcı, AI seçim, günlük özet', icon: <IconBolt /> },
+      { key: 'proxy', label: 'Proxy & Kaynaklar', hint: 'Proxy havuzu, hız, loglar', icon: <IconShield /> },
+    ],
+  },
 ]
+
+const THEME_KEY = 'jobmatch-theme-v2'
 
 const POLL_INTERVAL_MS = 30_000
 
@@ -50,10 +83,18 @@ const EMPTY_BASE_CV: BaseCV = {
 }
 
 export default function App() {
-  const [section, setSection] = useState<SectionKey>('jobs')
+  const [section, setSectionState] = useState<SectionKey>('overview')
+  const [navOpen, setNavOpen] = useState(false)
+  const [search, setSearch] = useState('')
+  const [refreshKey, setRefreshKey] = useState(0)
   const [theme, setTheme] = useState<'light' | 'dark'>(
-    () => (localStorage.getItem('jobmatch-theme') as 'light' | 'dark') ?? 'light',
+    () => (localStorage.getItem(THEME_KEY) as 'light' | 'dark') ?? 'dark',
   )
+  const setSection = useCallback((key: SectionKey) => {
+    setSectionState(key)
+    setNavOpen(false)
+    window.scrollTo({ top: 0 })
+  }, [])
   const [offline, setOffline] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -72,7 +113,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
-    localStorage.setItem('jobmatch-theme', theme)
+    localStorage.setItem(THEME_KEY, theme)
   }, [theme])
 
   const loadAll = useCallback(async () => {
@@ -102,6 +143,7 @@ export default function App() {
       setSelectedJobId((prev) => prev ?? jobList[0]?.id ?? null)
       setOffline(false)
       setLastRefresh(new Date())
+      setRefreshKey((k) => k + 1)
     } catch (err) {
       setOffline(true)
       setError(err instanceof Error ? err.message : 'Backend’e ulaşılamadı.')
@@ -120,6 +162,7 @@ export default function App() {
       setJobs(jobList)
       setOffline(false)
       setLastRefresh(new Date())
+      setRefreshKey((k) => k + 1)
     } catch (err) {
       setOffline(true)
       setError(err instanceof Error ? err.message : 'İlanlar yüklenemedi.')
@@ -181,62 +224,105 @@ export default function App() {
   }, [reloadApplications, reloadJobs])
 
   return (
-    <div className="app">
+    <div className={`app ${navOpen ? 'nav-open' : ''}`}>
+      {navOpen && <div className="scrim" onClick={() => setNavOpen(false)} />}
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">JM</div>
           <div>
-            <div className="brand-title">JobMatch &amp; ATS</div>
-            <div className="brand-sub">Otomasyon Kontrol Paneli</div>
+            <div className="brand-title">JobMatch</div>
+            <div className="brand-sub">Kariyer otomasyonu</div>
           </div>
         </div>
 
-        <nav className="nav">
-          {NAV.map((item, index) => (
-            <button
-              key={item.key}
-              className={`nav-item ${section === item.key ? 'active' : ''}`}
-              onClick={() => setSection(item.key)}
-              type="button"
-            >
-              <span className="nav-index">{index + 1}</span>
-              <span>
-                <span className="nav-label">{item.label}</span>
-              </span>
-            </button>
+        <nav className="nav" aria-label="Ana menü">
+          {NAV_GROUPS.map((group) => (
+            <div key={group.title}>
+              <div className="nav-group">{group.title}</div>
+              {group.items.map((item) => (
+                <button
+                  key={item.key}
+                  className={`nav-item ${section === item.key ? 'active' : ''}`}
+                  onClick={() => setSection(item.key)}
+                  title={item.hint}
+                  type="button"
+                  aria-current={section === item.key ? 'page' : undefined}
+                >
+                  {item.icon}
+                  <span className="nav-label">{item.label}</span>
+                  {item.key === 'approval' && applications.some((a) => a.approval_status === 'pending') && (
+                    <span className="nav-count">
+                      {applications.filter((a) => a.approval_status === 'pending').length}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
           ))}
         </nav>
 
         <div className="sidebar-footer">
           <div className="row-tight">
-            <Badge tone={health?.crowdai.configured ? 'success' : 'warning'}>
+            <Badge tone={health?.crowdai.configured ? 'success' : 'default'}>
               CrowdAI {health?.crowdai.configured ? 'bağlı' : 'yerel mod'}
-            </Badge>
-            <Badge tone={health?.live_scraping ? 'success' : 'default'}>
-              Canlı çekim {health?.live_scraping ? 'açık' : 'kapalı'}
             </Badge>
           </div>
           {lastRefresh && (
-            <div className="muted small">
-              Son yenileme: {lastRefresh.toLocaleTimeString('tr-TR')}
-            </div>
+            <div className="muted small">Son yenileme: {lastRefresh.toLocaleTimeString('tr-TR')}</div>
           )}
-          <div className="row-tight">
-            <a className="btn btn-sm btn-ghost" href="/docs" target="_blank" rel="noreferrer">
-              Swagger
-            </a>
-            <button
-              className="btn btn-sm btn-ghost"
-              type="button"
-              onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
-            >
-              {theme === 'light' ? 'Koyu tema' : 'Açık tema'}
-            </button>
-          </div>
+          <a className="nav-item" href="/docs" target="_blank" rel="noreferrer">
+            <IconBook />
+            <span className="nav-label">API belgeleri</span>
+          </a>
         </div>
       </aside>
 
       <main className="main">
+        <div className="topbar">
+          <button
+            className="icon-btn menu-btn"
+            type="button"
+            aria-label="Menüyü aç"
+            onClick={() => setNavOpen(true)}
+          >
+            <IconMenu />
+          </button>
+          <form
+            className="search"
+            role="search"
+            onSubmit={(e) => {
+              e.preventDefault()
+              setSection('jobs')
+            }}
+          >
+            <IconSearch />
+            <input
+              className="input"
+              value={search}
+              placeholder="İlan, şirket veya konum ara…"
+              aria-label="İlanlarda ara"
+              onChange={(e) => {
+                setSearch(e.target.value)
+                if (section !== 'jobs' && e.target.value) setSection('jobs')
+              }}
+            />
+          </form>
+          <div className="topbar-right">
+            <span className="badge" title="Canlı ilan çekimi">
+              <span className={`status-dot ${health?.live_scraping ? 'on' : ''}`} />
+              Canlı çekim {health?.live_scraping ? 'açık' : 'kapalı'}
+            </span>
+            <button
+              className="icon-btn"
+              type="button"
+              aria-label={theme === 'light' ? 'Koyu temaya geç' : 'Açık temaya geç'}
+              title={theme === 'light' ? 'Koyu tema' : 'Açık tema'}
+              onClick={() => setTheme(theme === 'light' ? 'dark' : 'light')}
+            >
+              {theme === 'light' ? <IconMoon /> : <IconSun />}
+            </button>
+          </div>
+        </div>
         {loading && (
           <div className="row" style={{ marginBottom: 14 }}>
             <Spinner />
@@ -253,8 +339,20 @@ export default function App() {
           </div>
         )}
 
+        {section === 'overview' && (
+          <Dashboard
+            baseCv={baseCv}
+            applications={applications}
+            offline={offline}
+            refreshKey={refreshKey}
+            onOpenJob={selectJob}
+            onNavigate={setSection}
+          />
+        )}
+
         {section === 'jobs' && (
           <JobFeed
+            initialQuery={search}
             jobs={jobs}
             sources={sources}
             baseCv={baseCv}

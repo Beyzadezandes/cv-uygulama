@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../services/api'
 import {
   ACTION_LABELS,
@@ -33,6 +33,8 @@ interface Props {
   selectedJobId: string | null
   onSelect: (jobId: string) => void
   onJobsChanged: () => Promise<void> | void
+  /** Üst çubuktaki aramadan gelen terim (değiştikçe filtreye yansır). */
+  initialQuery?: string
 }
 
 export default function JobFeed({
@@ -43,6 +45,7 @@ export default function JobFeed({
   selectedJobId,
   onSelect,
   onJobsChanged,
+  initialQuery = '',
 }: Props) {
   const [activeSources, setActiveSources] = useState<string[]>([])
   const [minScore, setMinScore] = useState(0)
@@ -52,6 +55,10 @@ export default function JobFeed({
   const [error, setError] = useState<string | null>(null)
   const [provider, setProvider] = useState<'auto' | 'crowdai' | 'local'>('auto')
   const [selectionFilter, setSelectionFilter] = useState<SelectionVerdict | 'all'>('all')
+
+  useEffect(() => {
+    setQuery(initialQuery)
+  }, [initialQuery])
 
   const filtered = useMemo(() => {
     return jobs.filter((job) => {
@@ -116,7 +123,7 @@ export default function JobFeed({
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1 className="page-title">İlan Akışı ve Analiz</h1>
+          <h1 className="page-title">İlanlar</h1>
           <p className="page-desc">
             Kaynaklardan ilan çekilir, içerik hash ile tekilleştirilir ve CrowdAI (anahtar yoksa
             yerel deterministik motor) ile Referans Ana CV&apos;ye göre eşleştirme analizi yapılır.
