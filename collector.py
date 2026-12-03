@@ -14,7 +14,6 @@ panelden açılıp kapatılabilir ve "Şimdi çalıştır" ile elle tetiklenebil
 from __future__ import annotations
 
 import threading
-import time
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional
 
@@ -22,12 +21,13 @@ from config import Settings, get_settings
 from models import (
     AutoCollectConfig,
     AutoCollectStatus,
+    JobAnalysis,
     JobPosting,
     ScrapeRunView,
     SelectionRequest,
 )
 from storage import Storage
-from utils import new_id, utc_now
+from utils import job_fingerprint, new_id, utc_now
 
 #: Otomatik toplama ayarlarının saklandığı anahtar.
 AUTO_COLLECT_KEY = "auto_collect"
@@ -57,6 +57,10 @@ class AutoCollector:
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self._lock = threading.RLock()
+        #: Elle tetiklenen ve zamanlanmış turların üst üste binmesini engeller.
+        self._run_lock = threading.RLock()
+        #: Etkinleştirmeden sonra ilk turun başlama gecikmesi (saniye).
+        self.initial_delay_seconds: float = 5.0
         self._next_run_at: str = ""
         self._last_error: str = ""
 
@@ -121,7 +125,7 @@ class AutoCollector:
                 target=self._loop, name="auto-collector", daemon=True
             )
             self._thread.start()
-            self._schedule_next()
+            self._schedule_next(first=True)
             return True
 
     def stop(self, timeout: float = 5.0) -> None:
@@ -134,19 +138,28 @@ class AutoCollector:
         if thread is not None and thread.is_alive():
             thread.join(timeout=timeout)
 
-    def _schedule_next(self) -> None:
+    def _schedule_next(self, first: bool = False) -> None:
         config = self.config()
-        next_time = datetime.now(timezone.utc) + timedelta(minutes=config.interval_minutes)
+        if first and self.settings.auto_collect_run_on_start:
+            delay = timedelta(seconds=self.initial_delay_seconds)
+        else:
+            delay = timedelta(minutes=config.interval_minutes)
+        next_time = datetime.now(timezone.utc) + delay
         self._next_run_at = next_time.replace(microsecond=0).isoformat()
 
     def _loop(self) -> None:
+        # Etkinleştirildikten kısa süre sonra ilk döngü çalışır; sonrakiler periyoda göre.
+        first = bool(self.settings.auto_collect_run_on_start)
         while not self._stop_event.is_set():
             config = self.config()
             if not config.enabled:
                 break
-            # Bekleme aralığı boyunca durdurma sinyaline duyarlı kal.
-            interval = max(1, config.interval_minutes) * 60
-            if self._stop_event.wait(interval):
+            wait = self.initial_delay_seconds if first else max(1, config.interval_minutes) * 60
+            first = False
+            # Bekleme boyunca durdurma sinyaline duyarlı kal.
+            if self._stop_event.wait(wait):
+                break
+            if not self.config().enabled:
                 break
             try:
                 self.run_once(trigger="auto")
@@ -165,8 +178,36 @@ class AutoCollector:
 
         return get_scraper()
 
+    def _queries(self, config: AutoCollectConfig) -> List[str]:
+        """Aranacak sorgular: ayarlı sorgu varsa o, yoksa Ana CV'den türetilenler.
+
+        Boş sorgu her kaynağın "son ilanlar" akışını getirir ve CV ile ilgisiz
+        sonuçlar doldurur. CV'deki son unvan ve ilk iki beceriyle aramak, otomatik
+        toplamanın gerçekten ilgili ilanları getirmesini sağlar.
+        """
+        if config.query.strip():
+            return [config.query.strip()]
+        cv = self.storage.get_base_cv("base")
+        if cv is None or cv.is_demo:
+            # Demo CV'den sorgu türetmek kullanıcıyla ilgisiz ilanlar getirir.
+            return [""]
+        candidates: List[str] = []
+        titles = [item.title.strip() for item in cv.experience if item.title and item.title.strip()]
+        if titles:
+            candidates.append(titles[0])
+        candidates.extend(skill.strip() for skill in cv.skills[:2] if skill and skill.strip())
+        unique: List[str] = []
+        for item in candidates:
+            if item.lower() not in {u.lower() for u in unique}:
+                unique.append(item)
+        return unique[:3] or [""]
+
     def run_once(self, trigger: str = "auto") -> ScrapeRunView:
-        """Tek bir toplama+analiz+seçim döngüsü çalıştırır."""
+        """Tek bir toplama+analiz+seçim döngüsü çalıştırır (aynı anda yalnızca bir tane)."""
+        with self._run_lock:
+            return self._run_once_locked(trigger)
+
+    def _run_once_locked(self, trigger: str) -> ScrapeRunView:
         config = self.config()
         run = ScrapeRunView(
             id=new_id("run_"),
@@ -180,6 +221,7 @@ class AutoCollector:
 
         scraper = self._scraper()
         new_jobs: List[JobPosting] = []
+        updated_ids: List[str] = []
 
         # Canlı çekim için iki anahtarın da açık olması gerekir: ortam anahtarı
         # (SCRAPER_LIVE_ENABLED) ana anahtardır, paneldeki ayar yalnızca ek kapıdır.
@@ -192,37 +234,80 @@ class AutoCollector:
                 "yalnızca kayıtlı ilanlar işlendi."
             )
         elif live_enabled:
-            try:
-                jobs, scrape_run = scraper.scrape(
-                    sources=config.sources or None,
-                    query=config.query,
-                    limit=config.limit,
-                    live=True,
-                    persist=True,
-                )
-                new_jobs = list(jobs)
+            queries = self._queries(config)
+            run.query = ", ".join(q for q in queries if q) or config.query
+            per_query = max(1, -(-config.limit // len(queries)))  # tavan bölme
+            seen_ids: set[str] = set()
+            for query in queries:
+                try:
+                    jobs, scrape_run = scraper.scrape(
+                        sources=config.sources or None,
+                        query=query,
+                        limit=per_query,
+                        live=True,
+                        persist=True,
+                    )
+                except Exception as exc:
+                    run.errors.append(f"Çekim hatası ({query or 'tümü'}): {exc}")
+                    continue
+                for job in jobs:
+                    if job.id not in seen_ids:
+                        seen_ids.add(job.id)
+                        new_jobs.append(job)
+                for job_id in getattr(scraper, "last_updated_job_ids", []) or []:
+                    if job_id not in updated_ids:
+                        updated_ids.append(job_id)
                 run.mode = scrape_run.mode
-                run.fetched = scrape_run.fetched
-                run.inserted = scrape_run.inserted
-                run.duplicates = scrape_run.duplicates
-                run.errors.extend(scrape_run.errors)
-            except Exception as exc:
-                run.errors.append(f"Çekim hatası: {exc}")
+                run.fetched += scrape_run.fetched
+                run.inserted += scrape_run.inserted
+                run.duplicates += scrape_run.duplicates
+                run.updated += getattr(scrape_run, "updated", 0)
+                for message in scrape_run.errors:
+                    if message not in run.errors:
+                        run.errors.append(message)
+                for message in getattr(scrape_run, "notes", []) or []:
+                    if message not in run.notes:
+                        run.notes.append(message)
+
+            # Gerçek ilanlar geldiyse demo ilanları temizle (başvurusu olanlara dokunma).
+            if self.settings.auto_purge_demo and run.inserted > 0:
+                try:
+                    purged = self.storage.delete_demo_jobs(keep_with_applications=True)
+                except Exception as exc:  # pragma: no cover
+                    self._last_error = str(exc)
+                    purged = 0
+                if purged:
+                    run.notes.append(f"{purged} demo ilan temizlendi (gerçek ilanlar geldi).")
         else:
             run.errors.append(
                 "Canlı çekim kapalı (SCRAPER_LIVE_ENABLED=false); yalnızca kayıtlı ilanlar işlendi."
             )
 
-        # Analiz: yalnızca henüz analiz edilmemiş ilanlar.
-        if config.analyze:
-            run.analyzed = self._analyze_pending(new_jobs, config.provider)
+        base_cv = self.storage.get_base_cv("base")
+        if base_cv is None:
+            run.errors.append("Referans Ana CV tanımlı değil; analiz ve seçim yapılamadı.")
+        elif base_cv.is_demo and (config.analyze or config.select):
+            run.errors.append(
+                "Ana CV şu an demo veri; analiz ve seçim demo CV'ye göre yapıldı. "
+                "Kendi CV'nizi yükleyin (POST /api/cv-dosya-yukle)."
+            )
 
-        # Seçim: toplanan ilanlar CV'ye uygunluğa göre sıralanır.
+        # Bu turda gelenler + önceki turlardan analiz bekleyen (status=new) ilanlar.
+        pending = self._pending_jobs(new_jobs, updated_ids)
+
+        if config.analyze:
+            run.analyzed = self._analyze_pending(pending, config.provider)
+
         if config.select:
-            selection = self._select(new_jobs, config)
-            run.selected = selection.get("selected", 0)
+            try:
+                selection = self._select(pending, config)
+                run.selected = selection.get("selected", 0)
+            except Exception as exc:
+                self._last_error = str(exc)
+                run.errors.append(f"Seçim hatası: {exc}")
 
         run.finished_at = utc_now()
+        # Yalnızca "canlı çekim kapalı" uyarısı varsa ve iş yapıldıysa kısmi başarı say.
         if run.errors and not (run.inserted or run.analyzed or run.selected):
             run.status = "failed"
         elif run.errors:
@@ -231,8 +316,27 @@ class AutoCollector:
             run.status = "ok"
 
         self.storage.insert_scrape_run(run)
-        self._schedule_next()
         return run
+
+    def _pending_jobs(
+        self, new_jobs: List[JobPosting], updated_ids: Optional[List[str]] = None, limit: int = 200
+    ) -> List[JobPosting]:
+        """Yeni, içeriği güncellenen ve analiz bekleyen kayıtlı ilanları birleştirir."""
+        merged: Dict[str, JobPosting] = {job.id: job for job in new_jobs}
+        for job_id in updated_ids or []:
+            job = self.storage.get_job(job_id)
+            if job is not None:
+                merged.setdefault(job.id, job)
+        for job in self.storage.list_jobs(statuses=["new"], limit=limit):
+            merged.setdefault(job.id, job)
+        return list(merged.values())[:limit]
+
+    @staticmethod
+    def _analysis_stale(analysis: JobAnalysis, job: JobPosting) -> bool:
+        if analysis.job_hash:
+            return analysis.job_hash != job_fingerprint(job.title, job.company, job.location, job.description)
+        # Eski kayıtlarda özet yok: zaman damgasına göre karar ver.
+        return bool(job.updated_at and analysis.created_at < job.updated_at)
 
     def _analyze_pending(self, jobs: List[JobPosting], provider: str) -> int:
         if not jobs:
@@ -244,12 +348,17 @@ class AutoCollector:
             return 0
         count = 0
         for job in jobs:
+            existing = self.storage.latest_analysis(job.id)
+            # İlan içeriği analizden sonra değiştiyse (içerik özeti farklıysa) yeniden analiz edilir.
+            if existing is not None and not self._analysis_stale(existing, job):
+                continue
             try:
                 analysis = analyze_job(cv, job, provider=provider)
-            except Exception:
+                self.storage.insert_analysis(analysis)
+            except Exception as exc:
+                self._last_error = str(exc)
                 continue
-            self.storage.insert_analysis(analysis)
-            self.storage.set_job_status(job.id, "analyzed")
+            self.storage.set_job_status_if(job.id, "analyzed", ["new"])
             count += 1
         return count
 
@@ -272,35 +381,31 @@ class AutoCollector:
             if analysis is None:
                 try:
                     analysis = analyze_job(cv, job, provider=config.provider)
-                except Exception:
+                    self.storage.insert_analysis(analysis)
+                except Exception as exc:
+                    self._last_error = str(exc)
                     continue
-                self.storage.insert_analysis(analysis)
             analyses[job.id] = analysis
 
-        try:
-            selections, _, _ = select_jobs(
-                cv,
-                candidates,
-                analyses,  # type: ignore[arg-type]
-                provider=config.provider,
-                min_score=config.min_score,
-                review_score=config.review_score,
-            )
-        except Exception:
-            return {"selected": 0}
+        selections, _, _ = select_jobs(
+            cv,
+            candidates,
+            analyses,  # type: ignore[arg-type]
+            provider=config.provider,
+            min_score=config.min_score,
+            review_score=config.review_score,
+        )
 
         selected_count = 0
         for selection in selections:
             self.storage.upsert_selection(selection)
             if selection.verdict == "selected":
                 selected_count += 1
-                # Daha önce "skipped" işaretlenen ilan yeniden uygun bulunduysa
-                # yeniden akışa alınır.
-                job = self.storage.get_job(selection.job_id)
-                if job is not None and job.status == "skipped":
-                    self.storage.set_job_status(selection.job_id, "analyzed")
+                # Daha önce "skipped" işaretlenen ilan yeniden uygun bulunduysa akışa alınır.
+                self.storage.set_job_status_if(selection.job_id, "analyzed", ["skipped"])
             elif selection.verdict == "rejected":
-                self.storage.set_job_status(selection.job_id, "skipped")
+                # Kullanıcının ilerlettiği (tailored/approved/submitted) ilanlara dokunma.
+                self.storage.set_job_status_if(selection.job_id, "skipped", ["new", "analyzed"])
         return {"selected": selected_count}
 
     # ------------------------------------------------------------------ #

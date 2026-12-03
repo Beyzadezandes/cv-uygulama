@@ -464,3 +464,108 @@ def test_api_openapi_contains_automation_endpoints(client):
     schema = client.get("/openapi.json").json()
     for endpoint in ("/select-jobs", "/auto-collect", "/auto-collect/run", "/selections"):
         assert endpoint in schema["paths"]
+
+
+# --------------------------------------------------------------------------- #
+# Düzeltme regresyonları: yetim ilan, durum koruması, ilk tur, CV'den sorgu
+# --------------------------------------------------------------------------- #
+def _live_collector(storage, monkeypatch, payload):
+    import httpx
+
+    from collector import AutoCollector
+    from config import load_settings
+    from Scraper import ScraperService
+
+    from proxy_pool import ProxyPool
+
+    monkeypatch.setenv("SCRAPER_LIVE_ENABLED", "true")
+    monkeypatch.setenv("SCRAPER_SOURCES", "remotive")
+    monkeypatch.setenv("SCRAPER_MIN_DELAY_SECONDS", "0")
+    monkeypatch.setenv("SCRAPER_MAX_DELAY_SECONDS", "0")
+    monkeypatch.setenv("SCRAPER_SOURCE_INTERVALS", "false")
+    settings = load_settings()
+    service = ScraperService(
+        settings=settings,
+        storage=storage,
+        pool=ProxyPool(
+            urls=[], health_url="https://health.test/", cooldown_seconds=60,
+            max_consecutive_failures=2, timeout_seconds=1.0,
+        ),
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload)),
+        sleep_fn=lambda _: None,
+    )
+    return AutoCollector(storage=storage, settings=settings, scraper_factory=lambda: service)
+
+
+def test_collector_live_run_analyzes_new_jobs_and_survives_duplicates(storage, monkeypatch):
+    payload = {
+        "jobs": [
+            {"id": i, "url": f"https://remotive.com/j/{i}", "title": f"Python Backend Developer {i}",
+             "company_name": "Acme", "description": "<p>Python FastAPI SQL backend</p>"}
+            for i in range(1, 4)
+        ]
+    }
+    collector = _live_collector(storage, monkeypatch, payload)
+    collector.update_config(
+        AutoCollectConfig(enabled=False, live=True, analyze=True, select=True, limit=10, query="python")
+    )
+
+    first = collector.run_once(trigger="manual")
+    # Yeni 3 ilan + analiz bekleyen demo ilanlar analiz edilir.
+    assert first.inserted == 3 and first.analyzed >= 3
+    inserted = [job for job in storage.list_jobs(limit=500) if job.source == "remotive"]
+    assert len(inserted) == 3
+    assert all(storage.latest_analysis(job.id) is not None for job in inserted)
+
+    # Aynı ilanlar yeniden geldiğinde (eskiden yetim kimlik + FK hatası) hata vermez.
+    second = collector.run_once(trigger="manual")
+    assert second.inserted == 0 and second.duplicates == 3
+    assert not any("Seçim hatası" in message for message in second.errors)
+
+
+def test_selection_never_overrides_progressed_jobs(storage, demo_job):
+    storage.set_job_status(demo_job.id, "approved")
+    assert storage.set_job_status_if(demo_job.id, "skipped", ["new", "analyzed"]) is False
+    assert storage.get_job(demo_job.id).status == "approved"
+
+    storage.set_job_status(demo_job.id, "analyzed")
+    assert storage.set_job_status_if(demo_job.id, "skipped", ["new", "analyzed"]) is True
+    assert storage.get_job(demo_job.id).status == "skipped"
+
+
+def test_job_known_matches_external_id_or_hash(storage, demo_job):
+    assert storage.job_known(demo_job.source, demo_job.external_id) is True
+    assert storage.job_known("baska", "yok", demo_job.content_hash) is True
+    assert storage.job_known("baska", "yok", "yok") is False
+
+
+def test_collector_does_not_derive_queries_from_demo_cv(storage):
+    from collector import AutoCollector
+
+    collector = AutoCollector(storage=storage)
+    assert storage.get_base_cv("base").is_demo is True
+    assert collector._queries(AutoCollectConfig(query="")) == [""]
+    assert collector._queries(AutoCollectConfig(query="  go  ")) == ["go"]
+
+    cv = storage.get_base_cv("base")
+    cv.is_demo = False
+    storage.save_base_cv(cv)
+    derived = collector._queries(AutoCollectConfig(query=""))
+    assert 1 <= len(derived) <= 3 and all(item for item in derived)
+
+
+def test_collector_first_round_runs_soon_after_start(storage, monkeypatch):
+    from collector import AutoCollector
+
+    collector = AutoCollector(storage=storage)
+    collector.initial_delay_seconds = 0.05
+    ran = []
+    monkeypatch.setattr(collector, "run_once", lambda trigger="auto": ran.append(trigger))
+    collector.update_config(AutoCollectConfig(enabled=True, interval_minutes=60))
+    import time
+
+    deadline = time.time() + 3
+    while not ran and time.time() < deadline:
+        time.sleep(0.05)
+    collector.stop()
+    assert ran == ["auto"]

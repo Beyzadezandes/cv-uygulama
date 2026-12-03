@@ -41,6 +41,12 @@ def sha256_hex(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", errors="replace")).hexdigest()
 
 
+def job_fingerprint(title: str, company: str, location: str, description: str) -> str:
+    """Analizi etkileyen ilan içeriğinin parmak izi (kimlik özeti `content_hash` değildir)."""
+    parts = [" ".join((part or "").split()).lower() for part in (title, company, location, description)]
+    return sha256_hex("|".join(parts))
+
+
 def tr_lower(text: str) -> str:
     return (text or "").translate(_TR_LOWER).lower()
 

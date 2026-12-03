@@ -17,11 +17,16 @@ _TMP = Path(tempfile.mkdtemp(prefix="jobmatch-tests-"))
 os.environ.setdefault("DATABASE_PATH", str(_TMP / "test.db"))
 os.environ.setdefault("SEED_DEMO_DATA", "true")
 os.environ.setdefault("SCRAPER_LIVE_ENABLED", "false")
+os.environ.setdefault("SCRAPER_SOURCE_INTERVALS", "false")
 os.environ.setdefault("CROWDAI_API_KEY", "")
 os.environ.setdefault("CROWDAI_BASE_URL", "https://crowdai.test.local/v1")
 os.environ.setdefault("EMAIL_MODE", "outbox")
 os.environ.setdefault("CORS_ALLOW_ORIGINS", "*")
 os.environ.setdefault("DEEP_LINK_UTM_ENABLED", "false")
+# Kullanıcının .env dosyası testleri etkilemesin (load_dotenv mevcut değerleri ezmez).
+os.environ.setdefault("AUTO_COLLECT_ENABLED", "false")
+os.environ.setdefault("JOOBLE_API_KEY", "")
+os.environ.setdefault("SOURCE_MIN_INTERVAL_MINUTES", "")
 
 
 @pytest.fixture(scope="session")

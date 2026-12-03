@@ -17,7 +17,7 @@ from api.dependencies import get_scraper, get_storage
 from cv_analyzer import analyze_job
 from matcher_cv import build_tailored_cv
 from models import BaseCV, ScrapeRun
-from reference_cv import base_cv_to_text, parse_cv_text
+from reference_cv import CvFileError, base_cv_to_text, extract_cv_text, parse_cv_text
 from storage import Storage
 
 router = APIRouter(prefix="/api", tags=["legacy"])
@@ -58,38 +58,10 @@ async def cv_dosya_yukle(
 ) -> BaseCV:
     """pdf / docx / txt / md / csv / json dosyaları desteklenir."""
     raw = await file.read()
-    if not raw:
-        raise HTTPException(status_code=400, detail="Dosya boş.")
-
-    filename = (file.filename or "").lower()
-    text = ""
-    if filename.endswith(".pdf"):
-        try:
-            from pypdf import PdfReader
-
-            reader = PdfReader(io.BytesIO(raw))
-            text = "\n".join((page.extract_text() or "") for page in reader.pages)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"PDF okunamadı: {exc}") from exc
-    elif filename.endswith(".docx"):
-        try:
-            import docx
-
-            document = docx.Document(io.BytesIO(raw))
-            text = "\n".join(paragraph.text for paragraph in document.paragraphs)
-        except Exception as exc:
-            raise HTTPException(status_code=400, detail=f"DOCX okunamadı: {exc}") from exc
-    elif filename.endswith(".json"):
-        try:
-            payload = json.loads(raw.decode("utf-8", errors="replace"))
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=f"JSON okunamadı: {exc}") from exc
-        text = json.dumps(payload, ensure_ascii=False, indent=2)
-    else:
-        text = raw.decode("utf-8", errors="replace")
-
-    if not text.strip():
-        raise HTTPException(status_code=400, detail="Dosyadan metin çıkarılamadı.")
+    try:
+        text = extract_cv_text(file.filename or "", raw)
+    except CvFileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     parsed = parse_cv_text(text)
     existing = storage.get_base_cv("base")
@@ -97,6 +69,7 @@ async def cv_dosya_yukle(
         parsed.id = existing.id
         parsed.is_reference = True
     parsed.raw_text = text
+    parsed.is_demo = False
     saved = storage.save_base_cv(parsed)
     return saved
 

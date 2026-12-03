@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../services/api'
-import { MOCK_AUTO_COLLECT, MOCK_SCRAPE_RUNS, MOCK_SELECTIONS } from '../services/mock'
 import { Alert, Badge, Card, EmptyState, Field, ScorePill } from './ui'
+import EmailDigest from './EmailDigest'
 import type {
   AutoCollectConfig,
   AutoCollectStatus,
@@ -86,17 +86,26 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
       setRuns(runList)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Otomasyon durumu alınamadı.')
-      // Backend yoksa panel mock veriyle çalışmaya devam eder.
-      setStatus(MOCK_AUTO_COLLECT)
-      setConfig(MOCK_AUTO_COLLECT.config)
-      setSelections(MOCK_SELECTIONS)
-      setRuns(MOCK_SCRAPE_RUNS)
     }
   }, [])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  // Çalışma geçmişi ve sonraki çalışma zamanı canlı kalsın (form düzenlenirken ezilmez).
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.hidden) return
+      void Promise.all([api.autoCollect(), api.autoCollectRuns(30)])
+        .then(([autoStatus, runList]) => {
+          setStatus(autoStatus)
+          setRuns(runList)
+        })
+        .catch(() => undefined)
+    }, 20_000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const act = async (action: () => Promise<unknown>, successMessage?: string) => {
     setBusy(true)
@@ -253,6 +262,8 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
         </Card>
       </div>
 
+      <EmailDigest />
+
       <div className="split">
         <div className="stack">
           <Card
@@ -325,6 +336,20 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
                       </button>
                     )
                   })}
+                </div>
+                <div className="stack" style={{ gap: 2 }}>
+                  {sources.map((source) => (
+                    <span key={`st-${source.key}`} className="small muted">
+                      {source.display_name}: {source.job_count ?? 0} ilan
+                      {source.last_fetch_at
+                        ? ` · son çekim ${new Date(source.last_fetch_at).toLocaleString('tr-TR')}`
+                        : ' · henüz çekilmedi'}
+                      {source.min_interval_seconds
+                        ? ` · en az ${Math.round(source.min_interval_seconds / 60)} dk arayla`
+                        : ''}
+                      {source.configured === false ? ' · API anahtarı eksik' : ''}
+                    </span>
+                  ))}
                 </div>
                 <span className="small muted">
                   Hiçbir kaynak seçilmezse kaynakların varsayılan listesi kullanılır.
@@ -629,6 +654,7 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
                   <th>Kaynak</th>
                   <th>Çekilen</th>
                   <th>Eklenen</th>
+                  <th>Güncellenen</th>
                   <th>Analiz</th>
                   <th>Seçilen</th>
                   <th>Durum</th>
@@ -643,6 +669,7 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
                     <td className="small">{run.sources.length ? run.sources.join(', ') : '—'}</td>
                     <td className="small">{run.fetched}</td>
                     <td className="small">{run.inserted}</td>
+                    <td className="small">{run.updated ?? 0}</td>
                     <td className="small">{run.analyzed}</td>
                     <td className="small">{run.selected}</td>
                     <td>
@@ -662,6 +689,18 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
                 ))}
               </tbody>
             </table>
+            {runs.some((run) => (run.notes ?? []).length > 0) && (
+              <div className="stack" style={{ gap: 6, marginTop: 12 }}>
+                {runs
+                  .filter((run) => (run.notes ?? []).length > 0)
+                  .slice(0, 5)
+                  .map((run) => (
+                    <div key={`note-${run.id}`} className="small muted">
+                      {new Date(run.started_at).toLocaleString('tr-TR')} — {(run.notes ?? []).join(' · ')}
+                    </div>
+                  ))}
+              </div>
+            )}
             {runs.some((run) => run.errors.length > 0) && (
               <div className="stack" style={{ gap: 6, marginTop: 12 }}>
                 {runs

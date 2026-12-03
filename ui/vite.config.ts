@@ -18,12 +18,17 @@ const API_PATHS = [
   '/outbox',
   '/seed',
   '/api',
+  '/select-jobs',
+  '/selections',
+  '/auto-collect',
+  '/email-digest',
 ]
 
 export default defineConfig({
   plugins: [react()],
   server: {
-    host: '0.0.0.0',
+    // Yalnızca bu bilgisayardan erişilebilir (CV ve ayarlar yerel ağa açılmaz).
+    host: '127.0.0.1',
     port: 5173,
     proxy: Object.fromEntries(
       API_PATHS.map((path) => [path, { target: 'http://127.0.0.1:8000', changeOrigin: true }]),

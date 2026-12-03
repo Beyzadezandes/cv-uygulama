@@ -57,10 +57,10 @@ def select_jobs(payload: SelectionRequest, storage: Storage = Depends(get_storag
         if analysis is None:
             try:
                 analysis = analyze_job(cv, job, provider=payload.provider)
+                storage.insert_analysis(analysis)
             except Exception:
                 continue
-            storage.insert_analysis(analysis)
-            storage.set_job_status(job.id, "analyzed")
+            storage.set_job_status_if(job.id, "analyzed", ["new"])
         analyses[job.id] = analysis
 
     try:
@@ -79,12 +79,11 @@ def select_jobs(payload: SelectionRequest, storage: Storage = Depends(get_storag
         storage.upsert_selection(selection)
         if payload.apply:
             if selection.verdict == "rejected":
-                storage.set_job_status(selection.job_id, "skipped")
+                # Kullanıcının ilerlettiği (tailored/approved/submitted) ilana dokunulmaz.
+                storage.set_job_status_if(selection.job_id, "skipped", ["new", "analyzed"])
             else:
                 # Uygun veya incelemeye alınan ilanlar "skipped" durumundan çıkar.
-                current = storage.get_job(selection.job_id)
-                if current is not None and current.status == "skipped":
-                    storage.set_job_status(selection.job_id, "analyzed")
+                storage.set_job_status_if(selection.job_id, "analyzed", ["skipped"])
 
     views = storage.selection_views(selections)
     return SelectionResponse(

@@ -18,6 +18,7 @@ from typing import Dict, List, Optional, Tuple
 
 from crowdai_client import CrowdAIClient, CrowdAIError, CrowdAINotConfigured, get_crowdai_client
 from models import BaseCV, JobAnalysis, JobPosting, SkillEvidence
+from reference_cv import format_activity
 from skills import extract_skills, extra_tech_terms, skill_names
 from utils import clamp, new_id, overlap_ratio, token_set, utc_now
 
@@ -83,6 +84,8 @@ def base_cv_text(cv: BaseCV) -> str:
         parts.append(f"SERTİFİKA: {item.name} {item.issuer} {item.date}".strip())
     for item in cv.languages:
         parts.append(f"DİL: {item.name} {item.level}".strip())
+    for item in cv.activities:
+        parts.append(f"ETKİNLİK: {format_activity(item)}")
     if cv.raw_text.strip():
         parts.append("HAM CV:\n" + cv.raw_text.strip())
     return "\n".join(p for p in parts if p.strip())
@@ -138,6 +141,15 @@ def _coerce_action(value) -> str:
 # --------------------------------------------------------------------------- #
 # Yerel (deterministik) analiz motoru
 # --------------------------------------------------------------------------- #
+#: Her ilanda geçebilen genel/yumuşak beceriler: eşleşme puanında yarım ağırlık.
+SOFT_SKILLS = frozenset({
+    "İletişim", "Takım Çalışması", "Problem Çözme", "Raporlama", "Word", "PowerPoint", "Excel",
+    "Veri Girişi", "Müşteri İlişkileri",
+})
+#: Tam puan için gereken asgari gereksinim ağırlığı (≈ 3 teknik gereksinim).
+MIN_REQUIREMENT_WEIGHT = 3.0
+
+
 def local_analyze(cv: BaseCV, job: JobPosting) -> JobAnalysis:
     """CrowdAI olmadan çalışan deterministik eşleştirme motoru."""
     cv_text = base_cv_text(cv)
@@ -160,9 +172,19 @@ def local_analyze(cv: BaseCV, job: JobPosting) -> JobAnalysis:
     #   * yetkinlik kapsaması (0-85): ilanın kanonik gereksinimlerinden ne kadarı Ana CV'de var
     #   * bağlam örtüşmesi  (0-15): ilan metni ile Ana CV deneyim/proje maddelerinin ortak terimleri
     # Eşleşme bulunmadığında puan yükselmez; uydurma eşleşme üretilmez.
-    coverage = len(matched) / len(job_skills) if job_skills else 0.0
+    # Kapsama ağırlıklıdır: genel/yumuşak beceriler ("İletişim", "Word"…) yarım sayılır;
+    # taksonomi dışı teknik gereksinimler de paydaya girer. Az sayıda gereksinim
+    # bulunduysa (ör. yalnızca "İletişim") kanıt zayıftır ve puan orantılı düşürülür —
+    # aksi halde 1/1 eşleşme "%100 uygun" sayılıyordu.
+    def weight(skill: str) -> float:
+        return 0.5 if skill in SOFT_SKILLS else 1.0
+
+    requirements = set(job_skills) | extra_job_terms
+    total = sum(weight(s) for s in requirements)
+    coverage = sum(weight(s) for s in matched) / total if total else 0.0
+    confidence = min(1.0, total / MIN_REQUIREMENT_WEIGHT)
     context = overlap_ratio(token_set(requirements_text), token_set(cv_context_text(cv)))
-    score = _coerce_score(round(85 * coverage + 15 * min(1.0, context)))
+    score = _coerce_score(round(85 * coverage * confidence + 15 * min(1.0, context)))
 
     if score >= 80 and not gaps:
         action = "strong_apply"

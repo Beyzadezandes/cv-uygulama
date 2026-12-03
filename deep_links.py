@@ -47,10 +47,13 @@ LISTING_MARKERS = ("/is-ilanlari", "/is-ilanlari/", "/jobs/search", "/jobs-guest
 SOURCE_SEARCH_FALLBACK = {
     "kariyer.net": "https://www.kariyer.net/is-ilanlari",
     "linkedin": "https://www.linkedin.com/jobs/search",
-    "iskur": "https://esube.iskur.gov.tr/iskatilim/isara",
-    "kariyer_kapisi": "https://kariyerkapisi.gov.tr/is-ilanlari",
+    "iskur": "https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx",
+    "kariyer_kapisi": "https://kariyerkapisi.gov.tr/isealim",
     "isin_olsun": "https://isinolsun.com/is-ilanlari",
 }
+
+#: Sitenin arama kutusunun kullandığı parametre ("?q=" her sitede çalışmaz).
+SOURCE_SEARCH_PARAM = {"kariyer.net": "kw"}
 
 SOURCE_DISPLAY = {
     "kariyer.net": "Kariyer.net",
@@ -119,7 +122,7 @@ def build_search_fallback(source: str, title: str = "", company: str = "") -> st
     terms = " ".join(part for part in (title, company) if part).strip()
     parsed = urlparse(base)
     query = dict(parse_qsl(parsed.query, keep_blank_values=True))
-    query["q"] = terms
+    query[SOURCE_SEARCH_PARAM.get(source, "q")] = terms
     return urlunparse(parsed._replace(query=urlencode(query)))
 
 

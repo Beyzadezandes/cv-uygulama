@@ -95,8 +95,13 @@ def approve_dispatch(
 
     log = _dispatch(application, request, storage, job)
     storage.insert_dispatch_log(log)
-    if job is not None and log.delivery_status in {"sent", "queued"}:
-        storage.set_job_status(job.id, "submitted")
+    if job is not None:
+        if log.delivery_status == "sent":
+            storage.set_job_status(job.id, "submitted")
+        elif log.delivery_status == "queued":
+            # Outbox/manuel portal: henüz gönderilmedi; onaylandı olarak işaretle,
+            # zaten "submitted" olan ilanı geriye düşürme.
+            storage.set_job_status_if(job.id, "approved", ["new", "analyzed", "tailored", "skipped"])
 
     return ApproveDispatchResponse(
         application=application,

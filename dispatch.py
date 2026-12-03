@@ -15,6 +15,7 @@ import json
 import socket
 import smtplib
 from email.message import EmailMessage
+from email.utils import formatdate, make_msgid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlparse
@@ -53,7 +54,8 @@ def build_email(
     message["Subject"] = subject or "Başvuru"
     message["From"] = sender or "jobmatch@example.com"
     message["To"] = recipient
-    message["Date"] = utc_now()
+    message["Date"] = formatdate(localtime=False, usegmt=True)  # RFC 5322
+    message["Message-ID"] = make_msgid(domain="jobmatch.local")
     message.set_content(body or application.cover_letter or "")
     if attach_cv and application.tailored_cv_text:
         message.add_attachment(
@@ -91,8 +93,13 @@ def send_email(
 
     if settings.email_mode == "smtp" and settings.smtp_host:
         try:
-            with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30) as server:
-                if settings.smtp_use_tls:
+            # 465 numaralı port örtük SSL kullanır; diğerlerinde STARTTLS.
+            if settings.smtp_port == 465:
+                server_cm = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=30)
+            else:
+                server_cm = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=30)
+            with server_cm as server:
+                if settings.smtp_port != 465 and settings.smtp_use_tls:
                     server.starttls()
                 if settings.smtp_user:
                     server.login(settings.smtp_user, settings.smtp_password)

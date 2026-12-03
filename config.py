@@ -14,8 +14,26 @@ load_dotenv(BASE_DIR / ".env")
 
 #: Scraper arayüzünde ve API sözleşmesinde kullanılan kaynak anahtarları.
 ALL_SOURCES: Tuple[str, ...] = (
+    # API tabanlı kaynaklar (sayfa yapısından bağımsız, en kararlı yol)
+    "jooble",
+    "remotive",
+    "arbeitnow",
+    "remoteok",
+    # HTML ayrıştıran kaynaklar (site tasarımı değişince seçiciler güncellenmelidir)
     "kariyer.net",
     "linkedin",
+    "iskur",
+    "kariyer_kapisi",
+    "isin_olsun",
+)
+
+#: Ortam değişkeni verilmediğinde canlı çekimde kullanılan kaynaklar.
+DEFAULT_SOURCES: Tuple[str, ...] = (
+    "jooble",
+    "remotive",
+    "arbeitnow",
+    "remoteok",
+    "kariyer.net",
     "iskur",
     "kariyer_kapisi",
     "isin_olsun",
@@ -67,6 +85,20 @@ def _csv(name: str, default: Tuple[str, ...] = ()) -> Tuple[str, ...]:
     return tuple(item.strip() for item in raw.split(",") if item.strip())
 
 
+def _interval_map(name: str) -> dict:
+    """`remotive=360,jooble=10` biçimini {kaynak: saniye} sözlüğüne çevirir (dakika girilir)."""
+    result: dict = {}
+    for item in _csv(name):
+        key, _, value = item.partition("=")
+        try:
+            minutes = float(value)
+        except ValueError:
+            continue
+        if key.strip() and minutes >= 0:
+            result[key.strip().lower()] = minutes * 60
+    return result
+
+
 @dataclass(frozen=True)
 class Settings:
     app_env: str
@@ -94,6 +126,11 @@ class Settings:
     scraper_max_delay_seconds: float
     scraper_backoff_base_seconds: float
     scraper_detail_fetch_limit: int
+    scraper_respect_robots: bool
+    scraper_proxy_fallback: bool
+    scraper_enforce_intervals: bool
+    source_interval_overrides: dict
+    jooble_api_key: str
     source_search_urls: dict
 
     # Proxy
@@ -135,6 +172,8 @@ class Settings:
     auto_collect_provider: str
     auto_collect_min_score: int
     auto_collect_review_score: int
+    auto_collect_run_on_start: bool
+    auto_purge_demo: bool
 
     @property
     def crowdai_configured(self) -> bool:
@@ -160,7 +199,7 @@ def load_settings() -> Settings:
         crowdai_temperature=_float("CROWDAI_TEMPERATURE", 0.1, 0.0, 2.0),
         crowdai_json_mode=_bool("CROWDAI_JSON_MODE", True),
         scraper_live_enabled=_bool("SCRAPER_LIVE_ENABLED", False),
-        scraper_sources=_csv("SCRAPER_SOURCES", ("kariyer.net", "iskur", "kariyer_kapisi", "isin_olsun")),
+        scraper_sources=tuple(s.lower() for s in _csv("SCRAPER_SOURCES", DEFAULT_SOURCES)),
         scraper_enable_linkedin=_bool("SCRAPER_ENABLE_LINKEDIN", False),
         scraper_user_agent=_env("SCRAPER_USER_AGENT", "JobMatchBot/1.0"),
         scraper_timeout_seconds=_float("SCRAPER_TIMEOUT_SECONDS", 20.0, 1.0),
@@ -169,14 +208,19 @@ def load_settings() -> Settings:
         scraper_max_delay_seconds=_float("SCRAPER_MAX_DELAY_SECONDS", 2.5, 0.0),
         scraper_backoff_base_seconds=_float("SCRAPER_BACKOFF_BASE_SECONDS", 2.0, 0.0),
         scraper_detail_fetch_limit=_int("SCRAPER_DETAIL_FETCH_LIMIT", 5, 0, 50),
+        scraper_respect_robots=_bool("SCRAPER_RESPECT_ROBOTS", True),
+        scraper_proxy_fallback=_bool("SCRAPER_PROXY_FALLBACK", True),
+        scraper_enforce_intervals=_bool("SCRAPER_SOURCE_INTERVALS", True),
+        source_interval_overrides=_interval_map("SOURCE_MIN_INTERVAL_MINUTES"),
+        jooble_api_key=_env("JOOBLE_API_KEY"),
         source_search_urls={
             "kariyer.net": _env("KARIYERNET_SEARCH_URL", "https://www.kariyer.net/is-ilanlari"),
             "linkedin": _env(
                 "LINKEDIN_SEARCH_URL",
                 "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search",
             ),
-            "iskur": _env("ISKUR_SEARCH_URL", "https://esube.iskur.gov.tr/iskatilim/isara"),
-            "kariyer_kapisi": _env("KARIYER_KAPISI_SEARCH_URL", "https://kariyerkapisi.gov.tr/is-ilanlari"),
+            "iskur": _env("ISKUR_SEARCH_URL", "https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx"),
+            "kariyer_kapisi": _env("KARIYER_KAPISI_SEARCH_URL", "https://kariyerkapisi.gov.tr/isealim"),
             "isin_olsun": _env("ISIN_OLSUN_SEARCH_URL", "https://isinolsun.com/is-ilanlari"),
         },
         proxy_urls=_csv("PROXY_URLS"),
@@ -210,6 +254,8 @@ def load_settings() -> Settings:
         auto_collect_provider=_env("AUTO_COLLECT_PROVIDER", "auto").lower(),
         auto_collect_min_score=_int("AUTO_COLLECT_MIN_SCORE", 60, 0, 100),
         auto_collect_review_score=_int("AUTO_COLLECT_REVIEW_SCORE", 40, 0, 100),
+        auto_collect_run_on_start=_bool("AUTO_COLLECT_RUN_ON_START", True),
+        auto_purge_demo=_bool("AUTO_PURGE_DEMO", True),
     )
 
 

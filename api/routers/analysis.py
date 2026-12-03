@@ -56,7 +56,7 @@ def analyze(request: AnalyzeRequest, storage: Storage = Depends(get_storage)) ->
             storage.insert_analysis(analysis)
             continue
         storage.insert_analysis(analysis)
-        storage.set_job_status(job.id, "analyzed")
+        storage.set_job_status_if(job.id, "analyzed", ["new"])
         analyses.append(analysis)
 
     return AnalyzeResponse(analyses=analyses, skipped=skipped)

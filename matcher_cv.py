@@ -27,6 +27,7 @@ from models import (
     TailoredExperience,
     TailoredProject,
 )
+from reference_cv import format_activity
 from skills import canonicalize, extract_skills, skill_names, unsupported_skills
 from utils import clamp, new_id, sha256_hex, token_set, utc_now
 
@@ -54,7 +55,7 @@ MUTLAK KURALLAR:
   "projects_order": ["prj_1", "..."],
   "skills_order": ["Python", "..."],
   "grounding_notes": [
-    {"claim": "...", "source_section": "experience|projects|skills|summary|education|certifications|languages|cover_letter",
+    {"claim": "...", "source_section": "experience|projects|skills|summary|education|certifications|languages|activities|cover_letter",
      "source_ref": "...", "source_excerpt": "...", "method": "verbatim|reordered|rephrased|derived_from_base_cv"}
   ],
   "gap_skills": ["..."]
@@ -80,6 +81,7 @@ _VALID_SECTIONS = {
     "education",
     "certifications",
     "languages",
+    "activities",
     "cover_letter",
 }
 
@@ -164,98 +166,113 @@ def _order_skills(cv: BaseCV, analysis: Optional[JobAnalysis], keywords: set) ->
     return [skill for _, _, skill in scored]
 
 
-def _headline(cv: BaseCV, job: JobPosting) -> str:
-    """Ana CV'deki gerçek unvanı temel alan, ilan rolüyle hizalayan tek satır."""
+def _short_title(title: str, limit: int = 60) -> str:
+    """"Senior Full Stack Python Developer Python, FastAPI, React & Docker" → kısa rol adı."""
+    text = " ".join((title or "").split())
+    for sep in (" | ", " - ", " – ", " — ", " (", ", "):
+        head = text.split(sep, 1)[0].strip()
+        if len(head) >= 4:
+            text = head
+    words = text.split()
+    # "… Developer Python" → başlıkta zaten geçen kelimeyle biten teknoloji listesi kalıntısı.
+    while len(words) > 2 and words[-1].lower() in {w.lower() for w in words[:-1]}:
+        words.pop()
+    text = " ".join(words)
+    if len(text) > limit:
+        text = text[:limit].rsplit(" ", 1)[0]
+    return text or "ilgili pozisyon"
+
+
+def _cv_highlights(cv: BaseCV, analysis: Optional[JobAnalysis], limit: int) -> List[str]:
+    """İlanla eşleşen becerilerin Ana CV'deki yazılışları (yalnızca CV'de olanlar)."""
+    highlights: List[str] = []
+    for skill in (analysis.matched_skills if analysis else [])[: limit * 2]:
+        canonical = canonicalize(skill).lower()
+        for candidate in cv.skills:
+            if canonicalize(candidate).lower() == canonical and candidate not in highlights:
+                highlights.append(candidate)
+                break
+    return highlights[:limit]
+
+
+def _headline(cv: BaseCV, job: JobPosting, analysis: Optional[JobAnalysis] = None) -> str:
+    """Ana CV'deki gerçek unvan + ilanla örtüşen gerçek beceriler.
+
+    İlanın unvanı başlığa yazılmaz: adayın sahip olmadığı bir unvanı ("Senior …")
+    kendisininmiş gibi göstermek yanıltıcı olur.
+    """
     base_titles = [item.title for item in cv.experience if item.title]
     base_title = base_titles[0] if base_titles else (cv.full_name or "")
-    if job.title and base_title:
-        return f"{base_title} | {job.title}"
-    return base_title or job.title
+    skills = _cv_highlights(cv, analysis, 3)
+    if base_title and skills:
+        return f"{base_title} | {' · '.join(skills)}"
+    return base_title or " · ".join(skills)
 
 
 def _build_summary(cv: BaseCV, job: JobPosting, analysis: Optional[JobAnalysis]) -> str:
     """Özet: Ana CV özeti + ilanla örtüşen, gerçek becerilerden oluşan vurgu."""
     base_summary = (cv.summary or "").strip()
-    highlights: List[str] = []
-    if analysis:
-        for skill in analysis.matched_skills[:4]:
-            canonical = canonicalize(skill)
-            for candidate in cv.skills:
-                if canonicalize(candidate).lower() == canonical.lower():
-                    highlights.append(candidate)
-                    break
-            else:
-                if skill in cv.skills:
-                    highlights.append(skill)
-    highlights = list(dict.fromkeys(highlights))
+    highlights = _cv_highlights(cv, analysis, 4)
 
     parts: List[str] = []
     if base_summary:
         parts.append(base_summary)
     if highlights:
-        parts.append(
-            f"{job.title} ilanı için öne çıkan yetkinlikler: {', '.join(highlights)}."
-        )
+        parts.append(f"Bu pozisyonla örtüşen yetkinlikler: {', '.join(highlights)}.")
     if not parts:
-        parts.append(f"{cv.full_name or 'Aday'} - {job.title} pozisyonu için başvuru.")
+        parts.append(f"{_short_title(job.title)} pozisyonuna başvuru.")
     return " ".join(parts)
 
 
 def _cover_letter(cv: BaseCV, job: JobPosting, analysis: Optional[JobAnalysis]) -> str:
     """Gerçek projeler ve yetkinliklerle somutlaştırılmış, abartısız kapak yazısı."""
     name = cv.full_name or "Aday"
-    company = job.company or "ilgili firma"
-    title = job.title or "pozisyon"
+    title = _short_title(job.title)
+    company = (job.company or "").strip()
+    if company.lower() in {"gizli firma", "firma bilgisi gizli", "confidential"}:
+        company = ""
 
-    highlights: List[str] = []
-    if analysis:
-        for skill in analysis.matched_skills[:5]:
-            canonical = canonicalize(skill).lower()
-            for candidate in cv.skills:
-                if canonicalize(candidate).lower() == canonical:
-                    highlights.append(candidate)
-                    break
+    highlights = _cv_highlights(cv, analysis, 4)
+
+    def clean(text: str) -> str:
+        return " ".join(text.split()).rstrip(" .;")
 
     project_lines: List[str] = []
     for project in cv.projects[:2]:
-        bullets = [b for b in project.bullets if b][:1]
+        bullets = [clean(b) for b in project.bullets if b.strip()][:1]
         if bullets:
-            project_lines.append(f'"{project.name}" projesinde {bullets[0]}')
+            first = bullets[0][:1].lower() + bullets[0][1:]
+            project_lines.append(f"{clean(project.name)} ({first})")
         else:
-            project_lines.append(f'"{project.name}" projesi üzerinde çalıştım')
+            project_lines.append(clean(project.name))
 
     experience_lines: List[str] = []
     for item in cv.experience[:2]:
-        period = " - ".join(p for p in (item.start_date, item.end_date) if p)
-        head = " @ ".join(p for p in (item.title, item.company) if p)
+        period = " – ".join(p for p in (item.start_date, item.end_date) if p)
+        head = ", ".join(p for p in (item.company, item.title) if p)
         experience_lines.append(f"{head}{f' ({period})' if period else ''}")
 
+    where = f"{company} bünyesindeki " if company else ""
     paragraphs = [
-        f"Sayın Yetkili,\n\n"
-        f"{title} pozisyonu için başvurduğumuza memnun oldum. "
-        f"{company} bünyesinde bu role uygun aday olduğumu düşünüyorum.",
+        "Sayın Yetkili,",
+        f"{where}{title} pozisyonuna başvurmak istiyorum.",
     ]
 
     body: List[str] = []
     if highlights:
-        body.append(
-            "Ana özgeçmişimde yer alan " + ", ".join(highlights) + " yetkinlikleri, "
-            f"{title} rolünün ihtiyaçlarıyla doğrudan örtüşmektedir."
-        )
+        body.append(f"Özgeçmişimdeki {', '.join(highlights)} deneyimim bu pozisyonun gereksinimleriyle örtüşüyor.")
     if project_lines:
-        body.append("Bu yetkinlikleri somut projelerde kullandım: " + "; ".join(project_lines) + ".")
+        body.append(f"Bu yetkinlikleri şu projelerde kullandım: {'; '.join(project_lines)}.")
     if experience_lines:
-        body.append("Mesleki geçmişim: " + "; ".join(experience_lines) + ".")
-
+        body.append(f"İş deneyimim: {'; '.join(experience_lines)}.")
     if body:
         paragraphs.append(" ".join(body))
 
     paragraphs.append(
-        f"Özgeçmişimde yer alan bilgileri referans aldığım temel özgeçmişimden türetilmiştir; "
-        f"{title} rolünün gereksinimlerini karşılama konusundaki değerlendirmeyi "
-        "sizinle görüşmek isterim. İlginiz için teşekkür ederim.\n\n"
-        f"Saygılarımla,\n{name}"
+        "Özgeçmişimi ekte bulabilirsiniz. Pozisyonun gereksinimlerini sizinle görüşmekten memnuniyet "
+        "duyarım. İlginiz için teşekkür ederim."
     )
+    paragraphs.append(f"Saygılarımla,\n{name}")
     return "\n\n".join(paragraphs)
 
 
@@ -312,6 +329,11 @@ def _render_cv_text(cv: BaseCV, structured: TailoredCVStructured) -> str:
         out.append("")
         out.append("DİLLER")
         out.append(", ".join(f"{item.name} ({item.level})" if item.level else item.name for item in structured.languages))
+    if structured.activities:
+        out.append("")
+        out.append("GÖNÜLLÜLÜK & ETKİNLİKLER")
+        for item in structured.activities:
+            out.append(f"- {format_activity(item)}")
     return "\n".join(out).strip() + "\n"
 
 
@@ -363,6 +385,16 @@ def _grounding_from_base(cv: BaseCV, structured: TailoredCVStructured, job: JobP
                 method="rephrased",
             )
         )
+    if structured.activities:
+        notes.append(
+            GroundingNote(
+                claim=f"Gönüllülük & etkinlikler ({len(structured.activities)} madde)",
+                source_section="activities",
+                source_ref="base_cv.activities",
+                source_excerpt="; ".join(item.name for item in cv.activities)[:300],
+                method="verbatim",
+            )
+        )
     notes.append(
         GroundingNote(
             claim="İlan başlığı ve şirket bilgisi",
@@ -391,6 +423,7 @@ def _integrity_check(text: str, cv: BaseCV) -> IntegrityReport:
             " ".join(item.degree for item in cv.education),
             " ".join(f"{item.name} {item.issuer}" for item in cv.certifications),
             " ".join(item.name for item in cv.languages),
+            " ".join(f"{item.name} {item.organization} {item.description}" for item in cv.activities),
         ]
     )
     unsupported = unsupported_skills(text, base_text)
@@ -478,7 +511,7 @@ def _crowdai_tailor(
         skills = [str(s) for s in ordered] + remaining
 
     structured = TailoredCVStructured(
-        headline=str(data.get("headline") or _headline(cv, job)),
+        headline=str(data.get("headline") or _headline(cv, job, analysis)),
         summary=str(data.get("summary") or _build_summary(cv, job, analysis)),
         experience=_order_experience(cv, _job_keywords(job, analysis)),
         projects=_order_projects(cv, _job_keywords(job, analysis)),
@@ -486,6 +519,7 @@ def _crowdai_tailor(
         skills=skills,
         certifications=list(cv.certifications),
         languages=list(cv.languages),
+        activities=list(cv.activities),
     )
     grounding = _parse_grounding(data.get("grounding_notes")) or _grounding_from_base(cv, structured, job)
     gap_skills = [str(g) for g in (data.get("gap_skills") or [])] if isinstance(data.get("gap_skills"), list) else []
@@ -535,7 +569,7 @@ def build_tailored_cv(
 
     if structured is None:
         structured = TailoredCVStructured(
-            headline=_headline(cv, job),
+            headline=_headline(cv, job, analysis),
             summary=_build_summary(cv, job, analysis),
             experience=_order_experience(cv, keywords),
             projects=_order_projects(cv, keywords),
@@ -543,6 +577,7 @@ def build_tailored_cv(
             skills=_order_skills(cv, analysis, keywords),
             certifications=list(cv.certifications),
             languages=list(cv.languages),
+        activities=list(cv.activities),
         )
         cover_letter = _cover_letter(cv, job, analysis)
         grounding = _grounding_from_base(cv, structured, job)

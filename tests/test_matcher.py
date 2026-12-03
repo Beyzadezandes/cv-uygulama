@@ -129,3 +129,15 @@ def test_crowdai_output_with_hallucination_is_rejected(monkeypatch):
     assert application.provider == "local"
     assert "Azure deneyimimle" not in application.cover_letter
     assert application.integrity.verified is True
+
+
+def test_headline_and_letter_do_not_claim_job_title():
+    job = make_job()
+    job.title = "Senior Full Stack Python Developer Python, FastAPI, React & Docker"
+    application = build_tailored_cv(DEMO_BASE_CV, job, provider="local")
+    headline = application.tailored_cv_structured.headline
+    assert "Senior" not in headline  # ilanın unvanı adaya mal edilmez
+    letter = application.cover_letter
+    assert "Senior Full Stack Python Developer pozisyonuna başvurmak istiyorum" in letter
+    assert letter.count("Senior Full Stack") == 1
+    assert ".." not in letter and "başvurduğumuza" not in letter

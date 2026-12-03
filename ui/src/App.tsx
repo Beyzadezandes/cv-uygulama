@@ -6,16 +6,7 @@ import Approval from './components/Approval'
 import ProxySettings from './components/ProxySettings'
 import Automation from './components/Automation'
 import { Alert, Badge, Spinner } from './components/ui'
-import { api } from './services/api'
-import {
-  MOCK_APPLICATION,
-  MOCK_APPLICATIONS,
-  MOCK_BASE_CV,
-  MOCK_JOBS_LIST,
-  MOCK_LOGS,
-  MOCK_PROXY,
-  MOCK_SOURCES,
-} from './services/mock'
+import { api, ApiError } from './services/api'
 import type {
   ApplicationView,
   BaseCV,
@@ -33,10 +24,30 @@ const NAV: { key: SectionKey; label: string; hint: string }[] = [
   { key: 'jobs', label: 'İlan Akışı ve Analiz', hint: 'Kaynak filtreleri, uyum skoru, içerik üretimi' },
   { key: 'basecv', label: 'Referans Ana CV', hint: 'Değişmez referans özgeçmiş' },
   { key: 'studio', label: 'Dinamik CV & Kapak Yazısı Stüdyosu', hint: 'Editörler ve doğrulama notları' },
-  { key: 'approval', label: 'Onay ve Aktarım (E-Posta / ATS)', hint: 'İnsan onayı ve gönderim logları' },
+  { key: 'approval', label: 'Onay ve Başvuru (İlan Linki)', hint: 'İnsan onayı ve başvuru kayıtları' },
   { key: 'proxy', label: 'Proxy & Scraper Ayarları', hint: 'Havuz, hız, loglar' },
   { key: 'automation', label: 'Otomatik Toplama & AI Seçim', hint: 'Zamanlayıcı, eşikler, seçim geçmişi' },
 ]
+
+const POLL_INTERVAL_MS = 30_000
+
+const EMPTY_BASE_CV: BaseCV = {
+  id: 'base',
+  full_name: '',
+  contact_info: { email: '', phone: '', location: '', linkedin: '', github: '', website: '' },
+  summary: '',
+  education: [],
+  experience: [],
+  projects: [],
+  skills: [],
+  certifications: [],
+  languages: [],
+  activities: [],
+  raw_text: '',
+  is_reference: true,
+  is_demo: false,
+  updated_at: '',
+}
 
 export default function App() {
   const [section, setSection] = useState<SectionKey>('jobs')
@@ -47,16 +58,17 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const [baseCv, setBaseCv] = useState<BaseCV>(MOCK_BASE_CV)
-  const [jobs, setJobs] = useState<JobPostingView[]>(MOCK_JOBS_LIST)
-  const [sources, setSources] = useState<SourceInfo[]>(MOCK_SOURCES)
+  const [baseCv, setBaseCv] = useState<BaseCV>(EMPTY_BASE_CV)
+  const [jobs, setJobs] = useState<JobPostingView[]>([])
+  const [sources, setSources] = useState<SourceInfo[]>([])
   const [health, setHealth] = useState<HealthStatus | null>(null)
-  const [proxy, setProxy] = useState<ProxyOverview>(MOCK_PROXY)
-  const [logs, setLogs] = useState<DispatchLogView[]>(MOCK_LOGS)
+  const [proxy, setProxy] = useState<ProxyOverview | null>(null)
+  const [logs, setLogs] = useState<DispatchLogView[]>([])
+  const [lastRefresh, setLastRefresh] = useState<Date | null>(null)
 
-  const [selectedJobId, setSelectedJobId] = useState<string | null>(MOCK_JOBS_LIST[0]?.id ?? null)
-  const [application, setApplication] = useState<TailoredApplication | null>(MOCK_APPLICATION)
-  const [applications, setApplications] = useState<ApplicationView[]>(MOCK_APPLICATIONS)
+  const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
+  const [application, setApplication] = useState<TailoredApplication | null>(null)
+  const [applications, setApplications] = useState<ApplicationView[]>([])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -68,7 +80,11 @@ export default function App() {
     setError(null)
     try {
       const [cv, jobList, sourceList, healthStatus, proxyOverview, logList, appList] = await Promise.all([
-        api.getBaseCV(),
+        // İlk kurulumda Ana CV henüz yoktur (404); bu bir bağlantı hatası değildir.
+        api.getBaseCV().catch((err) => {
+          if (err instanceof ApiError && err.status === 404) return EMPTY_BASE_CV
+          throw err
+        }),
         api.listJobs({ limit: 100 }),
         api.sources(),
         api.health(),
@@ -85,6 +101,7 @@ export default function App() {
       setApplications(appList)
       setSelectedJobId((prev) => prev ?? jobList[0]?.id ?? null)
       setOffline(false)
+      setLastRefresh(new Date())
     } catch (err) {
       setOffline(true)
       setError(err instanceof Error ? err.message : 'Backend’e ulaşılamadı.')
@@ -102,16 +119,35 @@ export default function App() {
       const jobList = await api.listJobs({ limit: 100 })
       setJobs(jobList)
       setOffline(false)
+      setLastRefresh(new Date())
     } catch (err) {
+      setOffline(true)
       setError(err instanceof Error ? err.message : 'İlanlar yüklenemedi.')
     }
   }, [])
+
+  // Gerçek zamanlı akış: otomatik toplayıcı arka planda yeni ilanları getirir;
+  // panel sekme görünürken ilan listesini ve kaynak durumunu düzenli olarak yeniler.
+  useEffect(() => {
+    const tick = () => {
+      if (document.hidden) return
+      void reloadJobs()
+      void api.sources().then((r) => setSources(r.sources)).catch(() => undefined)
+      void api.health().then(setHealth).catch(() => undefined)
+    }
+    const timer = window.setInterval(tick, POLL_INTERVAL_MS)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [reloadJobs])
 
   const reloadApplications = useCallback(async () => {
     try {
       setApplications(await api.listApplications())
     } catch {
-      /* mock veriyle devam et */
+      /* önceki liste korunur */
     }
   }, [])
 
@@ -180,6 +216,11 @@ export default function App() {
               Canlı çekim {health?.live_scraping ? 'açık' : 'kapalı'}
             </Badge>
           </div>
+          {lastRefresh && (
+            <div className="muted small">
+              Son yenileme: {lastRefresh.toLocaleTimeString('tr-TR')}
+            </div>
+          )}
           <div className="row-tight">
             <a className="btn btn-sm btn-ghost" href="/docs" target="_blank" rel="noreferrer">
               Swagger
@@ -206,8 +247,8 @@ export default function App() {
         {offline && (
           <div style={{ marginBottom: 14 }}>
             <Alert kind="warning">
-              Backend’e ulaşılamadı ({error}). Mock veriyle çalışılıyor; servis katmanı aynı
-              sözleşmeyi kullanır.
+              Backend’e ulaşılamadı ({error}). Sahte ilan gösterilmiyor; backend’i başlatın
+              (uvicorn aktar_api:app --port 8000), panel kendiliğinden yeniden bağlanır.
             </Alert>
           </div>
         )}
@@ -250,7 +291,11 @@ export default function App() {
         )}
 
         {section === 'proxy' && (
-          <ProxySettings proxy={proxy} sources={sources} onRefresh={loadAll} />
+          proxy ? (
+            <ProxySettings proxy={proxy} sources={sources} onRefresh={loadAll} />
+          ) : (
+            <Alert kind="warning">Proxy bilgisi için backend bağlantısı gerekiyor.</Alert>
+          )
         )}
 
         {section === 'automation' && (

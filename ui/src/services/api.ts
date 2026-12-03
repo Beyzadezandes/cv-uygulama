@@ -14,6 +14,10 @@ import type {
   BaseCV,
   DispatchLogView,
   DispatchPackage,
+  EmailDigestConfig,
+  EmailDigestPreview,
+  EmailDigestSendResult,
+  EmailDigestStatus,
   HealthStatus,
   JobDetail,
   JobPostingView,
@@ -39,9 +43,14 @@ export class ApiError extends Error {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  // FormData (dosya yükleme) için Content-Type'ı tarayıcı sınır (boundary) ile kendisi ayarlar.
+  const isForm = typeof FormData !== 'undefined' && init?.body instanceof FormData
   const response = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
     ...init,
+    headers: {
+      ...(isForm ? {} : { 'Content-Type': 'application/json' }),
+      ...(init?.headers ?? {}),
+    },
   })
 
   const text = await response.text()
@@ -95,6 +104,12 @@ export const api = {
   parseBaseCV: (text: string) =>
     request<BaseCV>('/base-cv/parse', { method: 'POST', body: JSON.stringify({ text }) }),
   baseCvText: () => request<{ text: string }>('/base-cv/text'),
+  /** PDF / Word dosyasını okutur ve ayrıştırılmış taslağı döndürür (kaydetmez). */
+  uploadBaseCV: (file: File) => {
+    const form = new FormData()
+    form.append('file', file)
+    return request<BaseCV>('/base-cv/upload', { method: 'POST', body: form })
+  },
 
   // --- İlan akışı ----------------------------------------------------- //
   scrape: (payload: {
@@ -195,4 +210,11 @@ export const api = {
     request<AutoCollectStatus>('/auto-collect', { method: 'PUT', body: JSON.stringify(payload) }),
   runAutoCollect: () => request<ScrapeRunView>('/auto-collect/run', { method: 'POST' }),
   autoCollectRuns: (limit = 50) => request<ScrapeRunView[]>(`/auto-collect/runs${query({ limit })}`),
+
+  // --- Günlük ilan özeti e-postası --------------------------------------- //
+  emailDigest: () => request<EmailDigestStatus>('/email-digest'),
+  updateEmailDigest: (config: EmailDigestConfig) =>
+    request<EmailDigestStatus>('/email-digest', { method: 'PUT', body: JSON.stringify(config) }),
+  previewEmailDigest: () => request<EmailDigestPreview>('/email-digest/preview', { method: 'POST' }),
+  sendEmailDigestNow: () => request<EmailDigestSendResult>('/email-digest/send-now', { method: 'POST' }),
 }

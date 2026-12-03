@@ -23,12 +23,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
-from api.dependencies import get_collector, get_settings, get_storage
+from api.dependencies import get_collector, get_digest, get_settings, get_storage
 from api.routers import (
     analysis,
     approval,
     automation,
     base_cv,
+    digest,
     jobs,
     legacy,
     logs,
@@ -68,10 +69,16 @@ def create_app() -> FastAPI:
             collector.start()
         except Exception:  # pragma: no cover - zamanlayıcı hatası uygulamayı durdurmasın
             pass
+        digest_scheduler = get_digest()
+        try:
+            digest_scheduler.start()
+        except Exception:  # pragma: no cover
+            pass
         try:
             yield
         finally:
             collector.stop()
+            digest_scheduler.stop()
 
     app = FastAPI(
         title="JobMatch & ATS Otomasyon API",
@@ -85,7 +92,8 @@ def create_app() -> FastAPI:
             {"name": "automation", "description": "Otomatik ilan toplama ve CV'ye uygunluğa göre seçim"},
             {"name": "analysis", "description": "CrowdAI eşleştirme analizi"},
             {"name": "tailoring", "description": "İlana özel ATS CV ve kapak yazısı"},
-            {"name": "approval", "description": "Onay ve aktarım (e-posta / ATS / manuel portal)"},
+            {"name": "approval", "description": "Onay ve ilan bağlantısından başvuru"},
+            {"name": "email-digest", "description": "CV'ye uygun ilanların günlük e-posta özeti (kendi adresinize)"},
             {"name": "logs", "description": "Aktarım ve scraper logları"},
             {"name": "base-cv", "description": "Değişmez Referans Ana CV"},
             {"name": "system", "description": "Sağlık durumu, proxy havuzu, kaynaklar"},
@@ -109,6 +117,7 @@ def create_app() -> FastAPI:
     app.include_router(base_cv.router)
     app.include_router(system.router)
     app.include_router(automation.router)
+    app.include_router(digest.router)
     app.include_router(legacy.router)
 
     @app.get("/api", include_in_schema=False)
@@ -174,7 +183,7 @@ def main() -> int:
     settings = get_settings()
     uvicorn.run(
         "aktar_api:app",
-        host="0.0.0.0",
+        host="127.0.0.1",  # yalnızca bu bilgisayar; yerel ağa açılmaz
         port=8000,
         reload=settings.app_env == "development",
         log_level="info",

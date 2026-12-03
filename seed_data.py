@@ -200,9 +200,20 @@ def demo_jobs() -> List[JobPosting]:
     return jobs
 
 
-def seed_if_empty(storage: Storage) -> dict:
-    """Tablolar boşsa demo veriyi yükler. Yüklenen kayıt sayılarını döndürür."""
+SEED_MARKER = "demo_seeded"
+
+
+def seed_if_empty(storage: Storage, force: bool = False) -> dict:
+    """Demo veriyi **yalnızca bir kez** yükler. Yüklenen kayıt sayılarını döndürür.
+
+    Demo ilanlar silindikten (ör. `POST /jobs/clear-demo` veya ilk gerçek çekimden
+    sonra otomatik temizlik) sonra uygulama yeniden başlatıldığında geri gelmez;
+    önceki sürümde tablo boşalınca her açılışta yeniden yükleniyordu.
+    `force=True` yalnızca elle `POST /seed` içindir.
+    """
     summary = {"base_cv": 0, "jobs": 0}
+    if not force and storage.get_setting(SEED_MARKER):
+        return summary
     if storage.get_base_cv("base") is None:
         storage.save_base_cv(DEMO_BASE_CV.model_copy(deep=True))
         summary["base_cv"] = 1
@@ -210,4 +221,5 @@ def seed_if_empty(storage: Storage) -> dict:
         for job in demo_jobs():
             storage.insert_job(job)
             summary["jobs"] += 1
+    storage.set_setting(SEED_MARKER, {"seeded": True})
     return summary

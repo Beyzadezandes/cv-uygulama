@@ -5,6 +5,7 @@ sözleşmesinin tek kaynağıdır; alan adları şemadaki tablo adlarıyla bireb
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
@@ -72,6 +73,15 @@ class LanguageItem(BaseModel):
     level: str = ""
 
 
+class ActivityItem(BaseModel):
+    """Gönüllülük, etkinlik, yarışma, program katılımı vb."""
+
+    name: str = ""
+    organization: str = ""
+    date: str = ""
+    description: str = ""
+
+
 class BaseCV(BaseModel):
     """Değişmez referans özgeçmiş. Yapay zekâ çıktıları yalnızca bu kaydı temel alır."""
 
@@ -85,6 +95,7 @@ class BaseCV(BaseModel):
     skills: List[str] = Field(default_factory=list)
     certifications: List[CertificationItem] = Field(default_factory=list)
     languages: List[LanguageItem] = Field(default_factory=list)
+    activities: List[ActivityItem] = Field(default_factory=list)
     raw_text: str = ""
     is_reference: bool = True
     is_demo: bool = False
@@ -103,6 +114,7 @@ class BaseCVUpdate(BaseModel):
     skills: List[str] = Field(default_factory=list)
     certifications: List[CertificationItem] = Field(default_factory=list)
     languages: List[LanguageItem] = Field(default_factory=list)
+    activities: List[ActivityItem] = Field(default_factory=list)
     raw_text: Optional[str] = None
 
 
@@ -128,6 +140,10 @@ class JobPosting(BaseModel):
     query: str = ""
     is_demo: bool = False
     created_at: str = Field(default_factory=utc_now)
+    #: Kaynakta en son ne zaman görüldü (her çekimde güncellenir).
+    last_seen_at: str = ""
+    #: İlan içeriği (başlık/açıklama/konum...) en son ne zaman değişti.
+    updated_at: str = ""
 
 
 class ApplyLink(BaseModel):
@@ -170,6 +186,8 @@ class JobAnalysis(BaseModel):
     evidence: List[SkillEvidence] = Field(default_factory=list)
     unverified_claims: List[str] = Field(default_factory=list)
     integrity_notes: List[str] = Field(default_factory=list)
+    # Analizin dayandığı ilan içeriğinin özeti; ilan değişirse yeniden analiz tetiklenir.
+    job_hash: str = ""
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -226,6 +244,7 @@ class TailoredCVStructured(BaseModel):
     skills: List[str] = Field(default_factory=list)
     certifications: List[CertificationItem] = Field(default_factory=list)
     languages: List[LanguageItem] = Field(default_factory=list)
+    activities: List[ActivityItem] = Field(default_factory=list)
 
 
 class GroundingNote(BaseModel):
@@ -233,7 +252,8 @@ class GroundingNote(BaseModel):
 
     claim: str
     source_section: Literal[
-        "summary", "experience", "projects", "skills", "education", "certifications", "languages", "cover_letter"
+        "summary", "experience", "projects", "skills", "education", "certifications", "languages", "activities",
+        "cover_letter",
     ]
     source_ref: str = ""
     source_excerpt: str = ""
@@ -321,7 +341,11 @@ class ScrapeRun(BaseModel):
     fetched: int = 0
     inserted: int = 0
     duplicates: int = 0
+    #: Zaten kayıtlı olup kaynakta içeriği değiştiği için güncellenen ilan sayısı.
+    updated: int = 0
     errors: List[str] = Field(default_factory=list)
+    #: Hata olmayan bilgi notları (önbellekten servis, aralık beklemesi, proxy yedeği...).
+    notes: List[str] = Field(default_factory=list)
     status: RunStatus = "ok"
 
 
@@ -409,6 +433,98 @@ class AutoCollectStatus(BaseModel):
     last_run: Optional[ScrapeRunView] = None
     next_run_at: str = ""
     runs: List[ScrapeRunView] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# Günlük ilan özeti e-postası (kullanıcının kendi adresine)
+# --------------------------------------------------------------------------- #
+_TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
+
+
+class EmailDigestConfig(BaseModel):
+    """CV'ye uygun ilanların özetinin belirli saatlerde kullanıcıya e-postalanması."""
+
+    enabled: bool = False
+    recipient: str = ""
+    #: Gönderim saatleri (SS:DD), `timezone` saat diliminde.
+    send_times: List[str] = Field(default_factory=lambda: ["09:00"])
+    timezone: str = "Europe/Istanbul"
+    #: "İnceleme" (sınırda) ilanlar da eklensin mi? Varsayılan: yalnızca "Seçildi".
+    include_review: bool = False
+    max_jobs: int = Field(default=30, ge=1, le=200)
+    #: Daha önce gönderilen ilanlar tekrar gönderilmesin.
+    only_new: bool = True
+    #: Yeni ilan yoksa da "bugün yeni ilan yok" e-postası gönderilsin mi?
+    send_when_empty: bool = False
+
+    @field_validator("recipient")
+    @classmethod
+    def _strip_recipient(cls, value: str) -> str:
+        return (value or "").strip()
+
+    @field_validator("send_times")
+    @classmethod
+    def _normalize_times(cls, value: List[str]) -> List[str]:
+        result: List[str] = []
+        for raw in value:
+            text = (raw or "").strip().replace(".", ":")
+            if not text:
+                continue
+            match = _TIME_RE.match(text)
+            if not match:
+                raise ValueError(f"Geçersiz saat: {raw!r} (SS:DD biçiminde olmalı, ör. 09:00)")
+            normalized = f"{int(match.group(1)):02d}:{match.group(2)}"
+            if normalized not in result:
+                result.append(normalized)
+        if not result:
+            raise ValueError("En az bir gönderim saati gerekli.")
+        return sorted(result)
+
+
+class EmailDigestItem(BaseModel):
+    job_id: str
+    title: str = ""
+    company: str = ""
+    location: str = ""
+    source: str = ""
+    verdict: SelectionVerdict = "selected"
+    match_score: int = 0
+    matched_skills: List[str] = Field(default_factory=list)
+    gap_skills: List[str] = Field(default_factory=list)
+    apply_url: str = ""
+    apply_note: str = ""
+
+
+class EmailDigestPreview(BaseModel):
+    subject: str = ""
+    text: str = ""
+    html: str = ""
+    items: List[EmailDigestItem] = Field(default_factory=list)
+    generated_at: str = Field(default_factory=utc_now)
+
+
+class EmailDigestSendResult(BaseModel):
+    status: Literal["sent", "queued", "skipped", "failed"]
+    count: int = 0
+    recipient: str = ""
+    subject: str = ""
+    message: str = ""
+    outbox_path: str = ""
+
+
+class EmailDigestStatus(BaseModel):
+    config: EmailDigestConfig = Field(default_factory=EmailDigestConfig)
+    running: bool = False
+    email_mode: str = "outbox"
+    smtp_configured: bool = False
+    sender: str = ""
+    timezone_label: str = ""
+    now_local: str = ""
+    next_send_at: str = ""
+    last_sent_at: str = ""
+    last_result: str = ""
+    last_count: int = 0
+    pending_count: int = 0
 
 
 class SelectionSummary(BaseModel):

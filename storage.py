@@ -25,7 +25,7 @@ from models import (
     ScrapeRunView,
     TailoredApplication,
 )
-from utils import utc_now
+from utils import job_fingerprint, utc_now
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS base_cv (
@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS base_cv (
     skills            TEXT NOT NULL DEFAULT '[]',
     certifications    TEXT NOT NULL DEFAULT '[]',
     languages         TEXT NOT NULL DEFAULT '[]',
+    activities        TEXT NOT NULL DEFAULT '[]',
     raw_text          TEXT NOT NULL DEFAULT '',
     is_reference      INTEGER NOT NULL DEFAULT 1,
     is_demo           INTEGER NOT NULL DEFAULT 0,
@@ -59,11 +60,14 @@ CREATE TABLE IF NOT EXISTS job_postings (
     status         TEXT NOT NULL DEFAULT 'new',
     query          TEXT NOT NULL DEFAULT '',
     is_demo        INTEGER NOT NULL DEFAULT 0,
-    created_at     TEXT NOT NULL DEFAULT ''
+    created_at     TEXT NOT NULL DEFAULT '',
+    last_seen_at   TEXT NOT NULL DEFAULT '',
+    updated_at     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_job_postings_hash ON job_postings(content_hash);
 CREATE INDEX IF NOT EXISTS idx_job_postings_status ON job_postings(status);
 CREATE INDEX IF NOT EXISTS idx_job_postings_source ON job_postings(source);
+CREATE INDEX IF NOT EXISTS idx_job_postings_external ON job_postings(source, external_id);
 
 CREATE TABLE IF NOT EXISTS job_analyses (
     id                 TEXT PRIMARY KEY,
@@ -79,6 +83,7 @@ CREATE TABLE IF NOT EXISTS job_analyses (
     evidence           TEXT NOT NULL DEFAULT '[]',
     unverified_claims  TEXT NOT NULL DEFAULT '[]',
     integrity_notes    TEXT NOT NULL DEFAULT '[]',
+    job_hash           TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (job_id) REFERENCES job_postings(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_job_analyses_job ON job_analyses(job_id);
@@ -150,6 +155,8 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
     fetched    INTEGER NOT NULL DEFAULT 0,
     inserted   INTEGER NOT NULL DEFAULT 0,
     duplicates INTEGER NOT NULL DEFAULT 0,
+    updated    INTEGER NOT NULL DEFAULT 0,
+    notes      TEXT NOT NULL DEFAULT '[]',
     analyzed   INTEGER NOT NULL DEFAULT 0,
     selected   INTEGER NOT NULL DEFAULT 0,
     errors     TEXT NOT NULL DEFAULT '[]',
@@ -158,7 +165,19 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
 CREATE INDEX IF NOT EXISTS idx_scrape_runs_started ON scrape_runs(started_at);
 """
 
+#: Eski veritabanlarına sonradan eklenen sütunlar: (tablo, sütun, tanım).
+#: `CREATE TABLE IF NOT EXISTS` var olan tabloya sütun eklemez; bu liste eksikleri tamamlar.
+_MIGRATIONS = (
+    ("job_postings", "last_seen_at", "TEXT NOT NULL DEFAULT ''"),
+    ("job_postings", "updated_at", "TEXT NOT NULL DEFAULT ''"),
+    ("scrape_runs", "updated", "INTEGER NOT NULL DEFAULT 0"),
+    ("scrape_runs", "notes", "TEXT NOT NULL DEFAULT '[]'"),
+    ("job_analyses", "job_hash", "TEXT NOT NULL DEFAULT ''"),
+    ("base_cv", "activities", "TEXT NOT NULL DEFAULT '[]'"),
+)
+
 _JSON_FIELDS = {
+    "notes",
     "contact_info",
     "education",
     "experience",
@@ -166,6 +185,7 @@ _JSON_FIELDS = {
     "skills",
     "certifications",
     "languages",
+    "activities",
     "matched_skills",
     "gap_skills",
     "evidence",
@@ -203,7 +223,19 @@ class Storage:
     def init_schema(self) -> None:
         with self._lock:
             self._conn.executescript(SCHEMA)
+            self._migrate()
             self._conn.commit()
+
+    def _migrate(self) -> None:
+        """Eski şemalı veritabanlarına eksik sütunları ekler (veri kaybı olmaz)."""
+        for table, column, definition in _MIGRATIONS:
+            existing = {row[1] for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
+            if column not in existing:
+                self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        # Mevcut ilanlar için görülme tarihini oluşturma tarihiyle doldur.
+        self._conn.execute(
+            "UPDATE job_postings SET last_seen_at = created_at WHERE last_seen_at = '' AND created_at != ''"
+        )
 
     @contextmanager
     def _cursor(self) -> Iterator[sqlite3.Cursor]:
@@ -312,6 +344,8 @@ class Storage:
     # job_postings
     # ------------------------------------------------------------------ #
     def insert_job(self, job: JobPosting) -> JobPosting:
+        if not job.last_seen_at:
+            job.last_seen_at = job.created_at or utc_now()
         self._insert("job_postings", job.model_dump())
         return job
 
@@ -371,6 +405,15 @@ class Storage:
         window = rows[offset : offset + limit]
         return [JobPosting(**row) for row in window]
 
+    def source_job_stats(self) -> Dict[str, Dict[str, Any]]:
+        """Gerçek (demo olmayan) ilanlar için kaynak başına adet ve son görülme zamanı."""
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                "SELECT source, COUNT(*) AS c, MAX(last_seen_at) AS seen FROM job_postings "
+                "WHERE is_demo = 0 GROUP BY source"
+            ).fetchall()
+        return {row["source"]: {"count": int(row["c"]), "last_seen_at": row["seen"] or ""} for row in rows}
+
     def count_jobs(self, statuses: Optional[Iterable[str]] = None) -> int:
         if statuses:
             status_list = list(statuses)
@@ -393,6 +436,24 @@ class Storage:
             ).fetchone()
         return row is not None
 
+    def job_known(self, source: str, external_id: str = "", content_hash: str = "") -> bool:
+        """İlan daha önce kaydedildi mi? (kaynak+dış kimlik veya içerik özeti ile)."""
+        with self._cursor() as cursor:
+            if external_id:
+                row = cursor.execute(
+                    "SELECT 1 FROM job_postings WHERE source = ? AND external_id = ? LIMIT 1",
+                    (source, external_id),
+                ).fetchone()
+                if row is not None:
+                    return True
+            if content_hash:
+                row = cursor.execute(
+                    "SELECT 1 FROM job_postings WHERE content_hash = ? LIMIT 1", (content_hash,)
+                ).fetchone()
+                if row is not None:
+                    return True
+        return False
+
     def find_job_by_external(self, source: str, external_id: str) -> Optional[JobPosting]:
         rows = self._select("job_postings", "source = ? AND external_id = ?", (source, external_id))
         return JobPosting(**rows[0]) if rows else None
@@ -400,6 +461,99 @@ class Storage:
     def set_job_status(self, job_id: str, status: str) -> None:
         with self._cursor() as cursor:
             cursor.execute("UPDATE job_postings SET status = ? WHERE id = ?", (status, job_id))
+
+    def set_job_status_if(self, job_id: str, status: str, allowed_from: Iterable[str]) -> bool:
+        """Durumu yalnızca mevcut durum `allowed_from` içindeyse değiştirir.
+
+        Otomatik seçim, kullanıcının zaten ilerlettiği (tailored/approved/submitted)
+        bir ilanı yanlışlıkla `skipped` yapmasın diye kullanılır.
+        """
+        states = list(allowed_from)
+        if not states:
+            return False
+        placeholders = ",".join("?" for _ in states)
+        with self._cursor() as cursor:
+            cursor.execute(
+                f"UPDATE job_postings SET status = ? WHERE id = ? AND status IN ({placeholders})",
+                (status, job_id, *states),
+            )
+            return cursor.rowcount > 0
+
+    def refresh_job_from_source(
+        self, source: str, external_id: str, fields: Dict[str, str], *, update_description: bool
+    ) -> Optional[tuple[JobPosting, bool]]:
+        """Kayıtlı ilanı kaynaktaki güncel bilgiyle yerinde günceller.
+
+        Dönüş: `(ilan, değişti_mi)`; ilan kayıtlı değilse `None`. Her çağrıda
+        `last_seen_at` yenilenir; yalnızca içerik gerçekten değiştiyse `updated_at`
+        da yenilenir. Boş değerler mevcut bilgiyi silmez.
+        """
+        if not external_id:
+            return None
+        rows = self._select("job_postings", "source = ? AND external_id = ?", (source, external_id))
+        if not rows:
+            return None
+        job = JobPosting(**rows[0])
+        now = utc_now()
+        changes: Dict[str, str] = {}
+        # apply_url kayıt sırasında normalize edildiği (deep_links) için kaynaktaki ham
+        # adresle karşılaştırılırsa her çekimde "değişti" görünür; yalnızca boşsa doldurulur.
+        editable = ["title", "company", "location", "employment_type"]
+        if not job.apply_url:
+            editable.append("apply_url")
+        if update_description:
+            editable.append("description")
+        for name in editable:
+            value = (fields.get(name) or "").strip()
+            if value and value != getattr(job, name):
+                changes[name] = value
+        if changes and fields.get("content_hash"):
+            changes["content_hash"] = fields["content_hash"]
+        job_changed = bool(changes)
+        assignments = dict(changes)
+        assignments["last_seen_at"] = now
+        if job_changed:
+            assignments["updated_at"] = now
+        columns = ", ".join(f"{name} = ?" for name in assignments)
+        with self._cursor() as cursor:
+            cursor.execute(
+                f"UPDATE job_postings SET {columns} WHERE id = ?", (*assignments.values(), job.id)
+            )
+        refreshed = self.get_job(job.id) or job
+        return refreshed, job_changed
+
+    def touch_jobs_seen(self, job_ids: Iterable[str]) -> None:
+        ids = list(job_ids)
+        if not ids:
+            return
+        now = utc_now()
+        with self._cursor() as cursor:
+            cursor.executemany(
+                "UPDATE job_postings SET last_seen_at = ? WHERE id = ?", [(now, job_id) for job_id in ids]
+            )
+
+    def delete_demo_jobs(self, keep_with_applications: bool = False) -> int:
+        """Demo ilanları ve bağlı analiz/seçim kayıtlarını siler.
+
+        `keep_with_applications=True` ise kullanıcının üzerinde başvuru hazırladığı
+        demo ilanlara dokunulmaz (otomatik temizlik için güvenli mod).
+        """
+        with self._cursor() as cursor:
+            rows = cursor.execute("SELECT id FROM job_postings WHERE is_demo = 1").fetchall()
+            ids = [row[0] for row in rows]
+            if keep_with_applications and ids:
+                marks = ",".join("?" for _ in ids)
+                busy = {
+                    row[0]
+                    for row in cursor.execute(
+                        f"SELECT DISTINCT job_id FROM tailored_applications WHERE job_id IN ({marks})", ids
+                    ).fetchall()
+                }
+                ids = [job_id for job_id in ids if job_id not in busy]
+            for job_id in ids:
+                cursor.execute("DELETE FROM job_selections WHERE job_id = ?", (job_id,))
+                cursor.execute("DELETE FROM job_postings WHERE id = ?", (job_id,))  # analizler CASCADE
+        return len(ids)
 
     def delete_job(self, job_id: str) -> None:
         with self._cursor() as cursor:
@@ -409,6 +563,10 @@ class Storage:
     # job_analyses
     # ------------------------------------------------------------------ #
     def insert_analysis(self, analysis: JobAnalysis) -> JobAnalysis:
+        if not analysis.job_hash:
+            job = self.get_job(analysis.job_id)
+            if job is not None:
+                analysis.job_hash = job_fingerprint(job.title, job.company, job.location, job.description)
         self._insert("job_analyses", analysis.model_dump())
         return analysis
 

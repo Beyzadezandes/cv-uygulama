@@ -97,7 +97,11 @@ SKILL_TAXONOMY: Dict[str, List[str]] = {
     "Otomasyon": ["otomasyon", "automation", "otomatiklestirme"],
     "Test / QA": ["test", "qa", "kalite guvence", "unit test", "birim test", "pytest"],
     # BT destek / ağ
-    "Ağ Yönetimi": ["ag yonetimi", "network", "ag yapilandirma", "yerel ag", "tcp/ip", "tcp ip", "lan", "wan"],
+    # Yalın "network" İngilizce ilanlarda "müşteri ağı" anlamında da geçer; teknik kalıplar kullanılır.
+    "Ağ Yönetimi": [
+        "ag yonetimi", "network administration", "network management", "network engineer", "network engineering",
+        "network infrastructure", "network ve sistem", "ag yapilandirma", "yerel ag", "tcp/ip", "tcp ip", "lan", "wan",
+    ],
     "Switch / Router": ["switch", "router", "anahtar", "yonlendirici"],
     "Firewall": ["firewall", "guvenlik duvari"],
     "Donanım": ["donanim", "hardware", "pc bakim", "bilgisayar bakim"],

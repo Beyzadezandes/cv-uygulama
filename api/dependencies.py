@@ -6,6 +6,7 @@ from typing import Optional
 
 from config import Settings, get_settings
 from collector import AutoCollector
+from digest import DigestScheduler
 from Scraper import ScraperService
 from seed_data import seed_if_empty
 from storage import Storage
@@ -16,6 +17,7 @@ _lock = threading.RLock()
 _storage: Optional[Storage] = None
 _scraper: Optional[ScraperService] = None
 _collector: Optional[AutoCollector] = None
+_digest: Optional[DigestScheduler] = None
 _seeded = False
 
 
@@ -50,19 +52,31 @@ def get_collector() -> AutoCollector:
         return _collector
 
 
+def get_digest() -> DigestScheduler:
+    """Paylaşılan günlük ilan özeti zamanlayıcısı."""
+    global _digest
+    with _lock:
+        if _digest is None:
+            _digest = DigestScheduler(storage=get_storage())
+        return _digest
+
+
 def get_app_settings() -> Settings:
     return get_settings()
 
 
 def reset_dependencies() -> None:
     """Testler için bağımlılıkları sıfırlar."""
-    global _storage, _scraper, _collector, _seeded
+    global _storage, _scraper, _collector, _digest, _seeded
     with _lock:
         if _collector is not None:
             _collector.stop()
+        if _digest is not None:
+            _digest.stop()
         if _storage is not None:
             _storage.close()
         _storage = None
         _scraper = None
         _collector = None
+        _digest = None
         _seeded = False

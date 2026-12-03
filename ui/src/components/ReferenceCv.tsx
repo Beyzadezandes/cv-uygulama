@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { api } from '../services/api'
 import { Alert, Badge, Card, Field } from './ui'
-import type { BaseCV } from '../types'
+import type { ActivityItem, BaseCV } from '../types'
 
 interface Props {
   baseCv: BaseCV
@@ -15,6 +15,11 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [rawMode, setRawMode] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
+  const [uploadedName, setUploadedName] = useState<string | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const activities = draft.activities ?? []
 
   const update = <K extends keyof BaseCV>(key: K, value: BaseCV[K]) => {
     setDraft((prev) => ({ ...prev, [key]: value }))
@@ -35,6 +40,7 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
         skills: draft.skills,
         certifications: draft.certifications,
         languages: draft.languages,
+        activities: draft.activities ?? [],
         raw_text: draft.raw_text,
       })
       onChange(saved)
@@ -48,12 +54,51 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
     }
   }
 
+  const handleFile = async (file: File | undefined) => {
+    if (!file || busy) return
+    const name = file.name.toLowerCase()
+    if (name.endsWith('.doc')) {
+      setError(
+        "Eski Word (.doc) biçimi desteklenmiyor. Word'de 'Farklı Kaydet' ile .docx olarak kaydedip tekrar yükleyin.",
+      )
+      return
+    }
+    if (!/\.(pdf|docx|txt|md)$/.test(name)) {
+      setError('Desteklenmeyen dosya türü. PDF, Word (.docx) veya metin (.txt) dosyası seçin.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    setMessage(null)
+    try {
+      const parsed = await api.uploadBaseCV(file)
+      setDraft((prev) => ({ ...parsed, id: prev.id, updated_at: prev.updated_at, is_reference: true }))
+      setUploadedName(file.name)
+      setRawMode(true)
+      setMessage(
+        `“${file.name}” okundu ve alanlara yerleştirildi. Henüz kaydedilmedi: bilgileri kontrol edip ` +
+          '“Referans Ana CV’yi Kaydet” düğmesine basın.',
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Dosya okunamadı.')
+    } finally {
+      setBusy(false)
+      if (fileInput.current) fileInput.current.value = ''
+    }
+  }
+
   const parseRaw = async () => {
     setBusy(true)
     setError(null)
     try {
       const parsed = await api.parseBaseCV(draft.raw_text || '')
-      setDraft((prev) => ({ ...parsed, raw_text: prev.raw_text, is_reference: true }))
+      setDraft((prev) => ({
+        ...parsed,
+        id: prev.id,
+        raw_text: prev.raw_text,
+        updated_at: prev.updated_at,
+        is_reference: true,
+      }))
       setMessage('Metin ayrıştırıldı; kaydetmeye hazır.')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ayrıştırılamadı.')
@@ -76,9 +121,52 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
         <div className="row-tight">
           <Badge tone="accent">Referans Ana CV</Badge>
           {draft.is_demo && <Badge tone="warning">Demo verisi</Badge>}
-          <Badge>Güncelleme: {draft.updated_at}</Badge>
+          <Badge>Güncelleme: {draft.updated_at || 'henüz kaydedilmedi'}</Badge>
         </div>
       </div>
+
+      <Card
+        title="CV dosyası yükle"
+        subtitle="PDF veya Word (.docx) dosyanızdan bilgiler otomatik okunur; kaydetmeden önce aşağıda kontrol edebilirsiniz."
+      >
+        <div
+          className={`dropzone${dragOver ? ' is-over' : ''}${busy ? ' is-busy' : ''}`}
+          role="button"
+          tabIndex={0}
+          aria-label="CV dosyası seç veya buraya sürükle"
+          onClick={() => !busy && fileInput.current?.click()}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              if (!busy) fileInput.current?.click()
+            }
+          }}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragOver(true)
+          }}
+          onDragLeave={() => setDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDragOver(false)
+            void handleFile(e.dataTransfer.files?.[0])
+          }}
+        >
+          {busy ? <span className="spinner" /> : null}
+          <span className="dropzone-title">
+            {busy ? 'Dosya okunuyor…' : 'Dosyayı buraya sürükleyin veya tıklayıp seçin'}
+          </span>
+          <span className="muted small">PDF, Word (.docx), TXT · en fazla 10 MB</span>
+          {uploadedName && !busy && <Badge tone="accent">Son yüklenen: {uploadedName}</Badge>}
+        </div>
+        <input
+          ref={fileInput}
+          type="file"
+          hidden
+          accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+          onChange={(e) => void handleFile(e.target.files?.[0])}
+        />
+      </Card>
 
       {message && <Alert kind="success">{message}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
@@ -276,6 +364,88 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
                 </div>
               ))}
               {draft.projects.length === 0 && <p className="muted small">Kayıtlı proje yok.</p>}
+            </div>
+          </Card>
+
+          <Card
+            title="Gönüllülük & Etkinlikler"
+            subtitle="Gönüllü çalışmalar, yarışmalar, programlar, ödüller."
+            actions={
+              <button
+                className="btn btn-sm"
+                type="button"
+                onClick={() =>
+                  update('activities', [
+                    ...activities,
+                    { name: '', organization: '', date: '', description: '' },
+                  ])
+                }
+              >
+                + Ekle
+              </button>
+            }
+          >
+            <div className="stack">
+              {activities.map((item, index) => {
+                const change = (patch: Partial<ActivityItem>) => {
+                  const next = [...activities]
+                  next[index] = { ...item, ...patch }
+                  update('activities', next)
+                }
+                return (
+                  <div key={index} className="stack" style={{ gap: 8 }}>
+                    <div className="grid grid-2">
+                      <Field label="Etkinlik / rol">
+                        <input
+                          className="input"
+                          value={item.name}
+                          placeholder="ör. AFAD Gönüllüsü"
+                          onChange={(e) => change({ name: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="Kurum">
+                        <input
+                          className="input"
+                          value={item.organization}
+                          onChange={(e) => change({ organization: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="Tarih">
+                        <input
+                          className="input"
+                          value={item.date}
+                          placeholder="ör. 2026"
+                          onChange={(e) => change({ date: e.target.value })}
+                        />
+                      </Field>
+                      <Field label="Açıklama">
+                        <input
+                          className="input"
+                          value={item.description}
+                          onChange={(e) => change({ description: e.target.value })}
+                        />
+                      </Field>
+                    </div>
+                    <div>
+                      <button
+                        className="btn btn-sm"
+                        type="button"
+                        onClick={() =>
+                          update(
+                            'activities',
+                            activities.filter((_, i) => i !== index),
+                          )
+                        }
+                      >
+                        Sil
+                      </button>
+                    </div>
+                  </div>
+                )
+              })}
+              {activities.length === 0 && (
+                <p className="muted small">Kayıtlı gönüllülük veya etkinlik yok.</p>
+              )}
             </div>
           </Card>
 

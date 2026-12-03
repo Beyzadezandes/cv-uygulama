@@ -42,7 +42,7 @@ def tailor(request: TailorRequest, storage: Storage = Depends(get_storage)) -> T
         storage.update_application(application)
     else:
         storage.insert_application(application)
-    storage.set_job_status(job.id, "tailored")
+    storage.set_job_status_if(job.id, "tailored", ["new", "analyzed", "skipped", "tailored"])
     return application
 
 

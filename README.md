@@ -1,6 +1,6 @@
 # JobMatch & ATS Otomasyon
 
-Kariyer.net, LinkedIn, İŞKUR, Kariyer Kapısı ve İşin Olsun kaynaklarından ilan toplayan;
+Jooble (Türkiye dâhil), Remotive, Arbeitnow, RemoteOK API'lerinden ve Kariyer.net, İŞKUR, Kariyer Kapısı, İşin Olsun sayfalarından (LinkedIn isteğe bağlı) ilan toplayan;
 CrowdAI ile eşleştirme analizi yapan; **değişmez Referans Ana CV** temelinde ilana özel
 ATS uyumlu özgeçmiş ve kapak yazısı üreten; dış gönderimi yalnızca **insan onayı** sonrası
 gerçekleştiren uçtan uca otomasyon mimarisi.
@@ -21,6 +21,59 @@ gerçekleştiren uçtan uca otomasyon mimarisi.
    │ zamanlayıcı   │   └────────────────────────────────────────────────────────┘
    └───────────────┘
 ```
+
+## Hızlı başlangıç: otomatik ilan akışı
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env          # canlı çekim ve otomatik toplama burada açık gelir
+# Türkiye ilanları için ücretsiz Jooble anahtarı alın (https://jooble.org/api/about)
+# ve .env içine JOOBLE_API_KEY=... yazın.
+.venv/bin/python -m uvicorn aktar_api:app --port 8000
+```
+
+1. Panelden (veya `POST /api/cv-dosya-yukle` ile) **kendi CV'nizi yükleyin**. Demo CV varken
+   analiz/seçim demo bilgilere göre yapılır ve çalışma raporunda uyarı görürsünüz.
+2. Uygulama açıldıktan birkaç saniye sonra ilk toplama turu çalışır, sonra her
+   `AUTO_COLLECT_INTERVAL_MINUTES` dakikada bir tekrarlar.
+3. `AUTO_COLLECT_QUERY` boşsa arama terimleri CV'nizden türetilir (son unvan + ilk iki beceri).
+4. Her tur: çek → tekilleştir → analiz et → `selected / review / rejected` olarak seç.
+   Sonuçlar `GET /jobs`, `GET /selections`, `GET /auto-collect/runs` ve panelde görünür.
+
+Kaynak çekimini komut satırından denemek için:
+
+```bash
+SCRAPER_LIVE_ENABLED=true .venv/bin/python Scraper.py remotive python 5
+```
+
+### Kaynaklar
+
+| Kaynak | Tür | Not |
+|---|---|---|
+| `jooble` | JSON API | Türkiye için en iyi seçenek; ücretsiz `JOOBLE_API_KEY` gerekir, yoksa atlanır |
+| `remotive`, `arbeitnow`, `remoteok` | JSON API | Anahtarsız; uzaktan/Avrupa ağırlıklı |
+| `kariyer.net`, `iskur`, `kariyer_kapisi`, `isin_olsun` | HTML | Sayfa yapısına bağlıdır; `robots.txt` izin vermezse çekilmez |
+| `linkedin` | HTML | Varsayılan kapalı (`SCRAPER_ENABLE_LINKEDIN`); kullanım koşullarını kontrol edin |
+
+API kaynakları proxy gerektirmez ve site tasarımı değişince kırılmaz. HTML kaynaklarında seçiciler
+tutmazsa genel bağlantı kalıbı yedeği devreye girer; yine de 0 ilan dönerse scraper logunda
+(`GET /logs/scraper`) nedeni yazar. Her kaynağın kendi kullanım koşulları geçerlidir.
+
+### Gerçek zamanlı akış nasıl çalışır
+
+| Konu | Davranış |
+|---|---|
+| Sürekli güncelleme | Zamanlayıcı her `AUTO_COLLECT_INTERVAL_MINUTES` dakikada bir çeker; panel 30 sn'de bir listeyi yeniler |
+| Veritabanını güncelleme | Zaten kayıtlı ilan (kaynak + dış kimlik) tekrar eklenmez; başlık/şirket/yer/açıklama değiştiyse **yerinde güncellenir** (`updated_at`), her görülmede `last_seen_at` yenilenir |
+| Yeniden analiz | İlan içeriği değişince önceki analiz eskimiş sayılır ve otomatik yeniden analiz edilir |
+| Kaynak sınırları | Her API kaynağı için asgari istek aralığı (Jooble 10 dk, Remotive 6 sa, Arbeitnow 15 dk, RemoteOK 30 dk); aralık dolmadan ağa çıkılmaz, önceki yanıt kullanılır. Ayarlama: `SOURCE_MIN_INTERVAL_MINUTES` |
+| Proxy yedeği | Doğrudan bağlantı 429/403/5xx/zaman aşımı verirse aynı istek sizin proxy havuzunuzdan yeniden denenir (`SCRAPER_PROXY_FALLBACK`). 401/404 yeniden denenmez. Havuz boşsa çalışma raporunda `PROXY_URLS` ipucu görünür |
+| Demo veri | Yalnızca bir kez yüklenir; gerçek ilan gelince otomatik silinir (`AUTO_PURGE_DEMO`). Elle: `POST /jobs/clear-demo` |
+| Eski veritabanı | Yeni sütunlar açılışta otomatik eklenir; veri kaybı olmaz |
+
+Önemli sınırlar: proxy yalnızca **sizin** tanımladığınız proxy'leri kullanır; `robots.txt`
+yasaklıyorsa HTML kaynağı proxy ile de çekilmez; JavaScript ile yüklenen sayfalar HTML
+kaynaklarında 0 ilan verebilir — bu durumda API kaynaklarını (özellikle Jooble) kullanın.
 
 ## Kurulum
 
@@ -47,7 +100,7 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 ### API
 
 ```bash
-.venv/bin/python -m uvicorn aktar_api:app --host 0.0.0.0 --port 8000
+.venv/bin/python -m uvicorn aktar_api:app --host 127.0.0.1 --port 8000
 ```
 
 * Swagger UI: `http://localhost:8000/docs`
@@ -76,7 +129,7 @@ cd ui && npm run dev           # http://localhost:5173 (FastAPI'ye proxy'ler)
 
 | Uç | Açıklama |
 |---|---|
-| `POST /scrape` | Kaynaklardan ilan çeker, `content_hash` ile tekilleştirir, isteğe bağlı analiz yapar |
+| `POST /scrape` | Kaynaklardan ilan çeker, (kaynak + dış kimlik) ve `content_hash` ile tekilleştirir, yalnızca **yeni** ilanları döndürür, isteğe bağlı analiz yapar |
 | `POST /analyze` | Ana CV'ye göre `match_score` / `gap_skills` / `recommended_action` üretir |
 | `POST /select-jobs` | Toplanan ilanları Ana CV'ye uygunluğa göre `selected / review / rejected` olarak seçer |
 | `GET /selections` · `GET /selections/{job_id}` | Seçim kararları listesi / tek ilan kararı |
@@ -225,7 +278,7 @@ Webshare hesabındaki proxy listesi sisteme iki kanaldan bağlanabilir:
 .venv/bin/python -m pytest tests -q
 ```
 
-118 test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
+118+ test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
 denetimi, Ana CV bütünlüğü, grounding kayıtları, proxy havuzu (normalizasyon, rotasyon
 stratejileri, doğrulama, kalıcılık, IP sızıntısı koruması), otomatik toplama yaşam döngüsü ve
 seçim mantığı (eşik kovaları, uydurma koruması, `skipped` işaretleme), içerik tekilleştirme ve

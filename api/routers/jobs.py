@@ -106,11 +106,11 @@ def scrape(request: ScrapeRequest, storage: Storage = Depends(get_storage), scra
             for job in jobs:
                 try:
                     analysis = analyze_job(cv, job, provider=request.provider)
+                    storage.insert_analysis(analysis)
                 except Exception:  # analiz hatası çekimi durdurmasın
                     continue
-                storage.insert_analysis(analysis)
                 analyses[job.id] = analysis
-                storage.set_job_status(job.id, "analyzed")
+                storage.set_job_status_if(job.id, "analyzed", ["new"])
 
     analyses.update(storage.latest_analyses_map())
     for application in storage.list_applications():

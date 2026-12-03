@@ -164,6 +164,8 @@ export function sectionLabel(section: string): string {
       return 'Sertifikalar'
     case 'languages':
       return 'Diller'
+    case 'activities':
+      return 'Gönüllülük & Etkinlikler'
     case 'cover_letter':
       return 'Kapak Yazısı'
     default:

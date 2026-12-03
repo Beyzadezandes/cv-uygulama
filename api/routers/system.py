@@ -1,6 +1,7 @@
 """Sistem uçları: sağlık durumu, proxy havuzu, kaynak listesi, outbox."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from api.dependencies import get_scraper, get_settings, get_storage
 from crowdai_client import get_crowdai_client
 from dispatch import dump_outbox, outbox_listing
+from job_apis import API_SOURCES
 from job_sources import list_sources
 from models import (
     CrowdAIStatus,
@@ -119,17 +121,42 @@ def update_proxy_settings(
 
 
 @router.get("/sources", summary="Desteklenen ilan kaynakları")
-def sources() -> Dict[str, Any]:
+def sources(storage: Storage = Depends(get_storage)) -> Dict[str, Any]:
     settings = get_settings()
+    scraper = get_scraper()
+    try:
+        stats = storage.source_job_stats()
+        fetch_state = scraper.source_state()
+    except Exception:  # pragma: no cover - ek bilgi; liste yine de dönmeli
+        stats, fetch_state = {}, {}
     items = []
     for adapter in list_sources():
+        needs_key = bool(getattr(adapter, "requires_key", False))
+        key_ok = (not needs_key) or (adapter.key == "jooble" and bool(settings.jooble_api_key))
+        api_source = API_SOURCES.get(adapter.key)
+        fetched = [ts for state_key, ts in fetch_state.items() if state_key.split("|", 1)[0] == adapter.key]
+        last_fetch = max(fetched) if fetched else 0.0
         items.append(
             {
                 "key": adapter.key,
                 "display_name": adapter.display_name,
                 "search_url": adapter.search_url,
                 "enabled_by_default": adapter.enabled_by_default and adapter.key in settings.scraper_sources,
-                "live_allowed": settings.scraper_enable_linkedin or adapter.key != "linkedin",
+                "live_allowed": (settings.scraper_enable_linkedin or adapter.key != "linkedin") and key_ok,
+                # Ek bilgi (arayüz yoksayabilir): kaynağın türü ve eksik yapılandırma.
+                "kind": getattr(adapter, "kind", "html"),
+                "requires_key": needs_key,
+                "configured": key_ok,
+                "attribution": getattr(adapter, "attribution", ""),
+                # Gerçek zamanlı durum: kaç ilan var, en son ne zaman çekildi.
+                "job_count": stats.get(adapter.key, {}).get("count", 0),
+                "last_seen_at": stats.get(adapter.key, {}).get("last_seen_at", ""),
+                "last_fetch_at": (
+                    datetime.fromtimestamp(last_fetch, tz=timezone.utc).replace(microsecond=0).isoformat()
+                    if last_fetch
+                    else ""
+                ),
+                "min_interval_seconds": int(scraper.interval_seconds(api_source)) if api_source else 0,
             }
         )
     return {"sources": items, "live_enabled": settings.scraper_live_enabled}
@@ -148,9 +175,15 @@ def outbox_item(name: str) -> Dict[str, Any]:
     return {"name": name, "content": content}
 
 
+@router.post("/jobs/clear-demo", response_model=OkResponse, summary="Demo ilanları siler (gerçek ilanlar korunur)")
+def clear_demo_jobs(storage: Storage = Depends(get_storage)) -> OkResponse:
+    count = storage.delete_demo_jobs()
+    return OkResponse(message=f"{count} demo ilan silindi.")
+
+
 @router.post("/seed", response_model=OkResponse, summary="Demo veriyi yükler (tablolar boşsa)")
 def seed(storage: Storage = Depends(get_storage)) -> OkResponse:
     from seed_data import seed_if_empty
 
-    summary = seed_if_empty(storage)
+    summary = seed_if_empty(storage, force=True)
     return OkResponse(message=f"Demo veri yüklendi: {summary}")

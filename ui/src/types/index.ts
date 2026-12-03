@@ -70,6 +70,14 @@ export interface LanguageItem {
   level: string
 }
 
+/** Gönüllülük, etkinlik, yarışma, program katılımı vb. */
+export interface ActivityItem {
+  name: string
+  organization: string
+  date: string
+  description: string
+}
+
 export interface BaseCV {
   id: string
   full_name: string
@@ -81,6 +89,7 @@ export interface BaseCV {
   skills: string[]
   certifications: CertificationItem[]
   languages: LanguageItem[]
+  activities: ActivityItem[]
   raw_text: string
   is_reference: boolean
   is_demo: boolean
@@ -190,6 +199,7 @@ export interface TailoredCVStructured {
   skills: string[]
   certifications: CertificationItem[]
   languages: LanguageItem[]
+  activities?: ActivityItem[]
 }
 
 export interface GroundingNote {
@@ -202,6 +212,7 @@ export interface GroundingNote {
     | 'education'
     | 'certifications'
     | 'languages'
+    | 'activities'
     | 'cover_letter'
   source_ref: string
   source_excerpt: string
@@ -272,6 +283,8 @@ export interface ScrapeRun {
   duplicates: number
   errors: string[]
   status: 'ok' | 'partial' | 'failed'
+  updated?: number
+  notes?: string[]
 }
 
 export interface ScrapeResponse {
@@ -357,6 +370,14 @@ export interface SourceInfo {
   search_url: string
   enabled_by_default: boolean
   live_allowed: boolean
+  kind?: 'api' | 'html'
+  requires_key?: boolean
+  configured?: boolean
+  attribution?: string
+  job_count?: number
+  last_seen_at?: string
+  last_fetch_at?: string
+  min_interval_seconds?: number
 }
 
 export interface HealthStatus {
@@ -471,4 +492,63 @@ export interface AutoCollectStatus {
   last_run: ScrapeRunView | null
   next_run_at: string
   runs: ScrapeRunView[]
+}
+
+// --- Günlük ilan özeti e-postası (kendi adresinize) ------------------------ //
+
+export interface EmailDigestConfig {
+  enabled: boolean
+  recipient: string
+  send_times: string[]
+  timezone: string
+  include_review: boolean
+  max_jobs: number
+  only_new: boolean
+  send_when_empty: boolean
+}
+
+export interface EmailDigestItem {
+  job_id: string
+  title: string
+  company: string
+  location: string
+  source: string
+  verdict: SelectionVerdict
+  match_score: number
+  matched_skills: string[]
+  gap_skills: string[]
+  apply_url: string
+  apply_note: string
+}
+
+export interface EmailDigestPreview {
+  subject: string
+  text: string
+  html: string
+  items: EmailDigestItem[]
+  generated_at: string
+}
+
+export interface EmailDigestSendResult {
+  status: 'sent' | 'queued' | 'skipped' | 'failed'
+  count: number
+  recipient: string
+  subject: string
+  message: string
+  outbox_path: string
+}
+
+export interface EmailDigestStatus {
+  config: EmailDigestConfig
+  running: boolean
+  email_mode: string
+  smtp_configured: boolean
+  sender: string
+  timezone_label: string
+  now_local: string
+  next_send_at: string
+  last_sent_at: string
+  last_result: string
+  last_count: number
+  pending_count: number
 }

@@ -7,11 +7,11 @@ from __future__ import annotations
 
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 
 from api.dependencies import get_storage
 from models import BaseCV, BaseCVParseRequest, BaseCVUpdate
-from reference_cv import base_cv_to_text, parse_cv_text
+from reference_cv import CvFileError, base_cv_to_text, extract_cv_text, parse_cv_text
 from storage import Storage
 
 router = APIRouter(tags=["base-cv"])
@@ -29,7 +29,8 @@ def get_base_cv(storage: Storage = Depends(get_storage)) -> BaseCV:
 def update_base_cv(payload: BaseCVUpdate, storage: Storage = Depends(get_storage)) -> BaseCV:
     existing = storage.get_base_cv("base")
     if existing is None:
-        raise HTTPException(status_code=404, detail="Referans Ana CV tanımlı değil.")
+        # İlk kurulum: henüz Ana CV yok, kullanıcının girdiğiyle oluşturulur.
+        existing = BaseCV(id="base")
     existing.full_name = payload.full_name or existing.full_name
     existing.contact_info = payload.contact_info or existing.contact_info
     existing.summary = payload.summary
@@ -39,9 +40,12 @@ def update_base_cv(payload: BaseCVUpdate, storage: Storage = Depends(get_storage
     existing.skills = payload.skills
     existing.certifications = payload.certifications
     existing.languages = payload.languages
+    existing.activities = payload.activities
     if payload.raw_text is not None:
         existing.raw_text = payload.raw_text
     existing.is_reference = True
+    # Kullanıcı CV'yi kendi bilgileriyle güncelledi: artık demo veri değildir.
+    existing.is_demo = False
     return storage.save_base_cv(existing)
 
 
@@ -50,6 +54,29 @@ def parse_base_cv(payload: BaseCVParseRequest) -> BaseCV:
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="Metin boş.")
     return parse_cv_text(payload.text)
+
+
+@router.post(
+    "/base-cv/upload",
+    response_model=BaseCV,
+    summary="PDF / Word CV dosyasını okuyup ayrıştırır (kaydetmez)",
+)
+async def upload_base_cv(file: UploadFile = File(...)) -> BaseCV:
+    """Dosyadan metni çıkarır ve alanlara ayrıştırır.
+
+    Sonuç **kaydedilmez**: kullanıcı panelde kontrol edip `PUT /base-cv` ile
+    kaydeder. Böylece hatalı ayrıştırma Referans Ana CV'yi sessizce ezmez.
+    """
+    raw = await file.read()
+    try:
+        text = extract_cv_text(file.filename or "", raw)
+    except CvFileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    parsed = parse_cv_text(text)
+    parsed.raw_text = text
+    parsed.is_reference = True
+    parsed.is_demo = False
+    return parsed
 
 
 @router.get("/base-cv/text", summary="Ana CV'nin ATS uyumlu düz metin hali")

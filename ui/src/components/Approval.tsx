@@ -9,7 +9,7 @@ import {
   EmptyState,
   Field,
 } from './ui'
-import type { ApplicationView, DispatchLogView, TailoredApplication } from '../types'
+import type { ApplicationView, DispatchLogView, DispatchPackage, TailoredApplication } from '../types'
 
 interface Props {
   application: TailoredApplication | null
@@ -20,8 +20,6 @@ interface Props {
   onLogsChanged: () => Promise<void> | void
 }
 
-type Channel = 'email' | 'ats_api' | 'manual_portal'
-
 export default function Approval({
   application,
   applications,
@@ -31,11 +29,7 @@ export default function Approval({
   onLogsChanged,
 }: Props) {
   const [confirmed, setConfirmed] = useState(false)
-  const [channel, setChannel] = useState<Channel>('email')
-  const [recipient, setRecipient] = useState('')
-  const [subject, setSubject] = useState('')
-  const [body, setBody] = useState('')
-  const [attachCv, setAttachCv] = useState(true)
+  const [pkg, setPkg] = useState<DispatchPackage | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -44,11 +38,14 @@ export default function Approval({
     setConfirmed(false)
     setMessage(null)
     setError(null)
-    setBody(application?.cover_letter ?? '')
-    setSubject(
-      application ? `Başvuru — ${application.tailored_cv_structured.headline || 'İlan Başvurusu'}` : '',
-    )
-  }, [application?.id, application?.content_fingerprint, application?.updated_at])
+    setPkg(null)
+    if (application && !offline) {
+      api
+        .dispatchPackage(application.id)
+        .then(setPkg)
+        .catch(() => setPkg(null))
+    }
+  }, [application?.id, application?.content_fingerprint, application?.updated_at, offline])
 
   const selected = useMemo<ApplicationView | null>(() => {
     if (!application) return applications[0] ?? null
@@ -56,10 +53,31 @@ export default function Approval({
     return found ? { ...found, ...application } : null
   }, [application, applications])
 
+  const applyUrl = pkg?.apply_url || selected?.apply_url || ''
   const canSend = Boolean(confirmed && application && application.content_fingerprint && !offline)
+
+  const copy = async (label: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setMessage(`${label} panoya kopyalandı.`)
+    } catch {
+      setError('Panoya kopyalanamadı; metni önizlemeden elle seçip kopyalayın.')
+    }
+  }
+
+  const download = (name: string, text: string) => {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
+    const link = document.createElement('a')
+    link.href = url
+    link.download = name
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
   const approve = async (decision: 'approve' | 'reject') => {
     if (!application) return
+    // Açılır pencere engellenmesin diye ilan sayfası tıklamayla aynı anda açılır.
+    if (decision === 'approve' && applyUrl) window.open(applyUrl, '_blank', 'noopener')
     setBusy(true)
     setError(null)
     setMessage(null)
@@ -70,14 +88,15 @@ export default function Approval({
         approval_confirmed: decision === 'approve' ? confirmed : false,
         content_fingerprint: application.content_fingerprint ?? '',
         dispatch: decision === 'approve',
-        channel,
-        recipient_or_endpoint: recipient,
-        subject,
-        body,
-        attach_cv: attachCv,
+        channel: 'manual_portal',
+        recipient_or_endpoint: applyUrl,
       })
       onApplicationChange(response.application)
-      setMessage(response.message || 'İşlem tamamlandı.')
+      setMessage(
+        decision === 'approve'
+          ? 'Onaylandı. İlan sayfası yeni sekmede açıldı; CV ve kapak yazısını kopyalayıp formu doldurun.'
+          : response.message || 'Başvuru reddedildi.',
+      )
       await onLogsChanged()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'İşlem başarısız.')
@@ -111,11 +130,11 @@ export default function Approval({
     <div className="stack">
       <div className="page-head">
         <div>
-          <h1 className="page-title">Onay ve Aktarım (E-Posta / ATS)</h1>
+          <h1 className="page-title">Onay ve Başvuru (İlan Linki)</h1>
           <p className="page-desc">
-            Dış dünyaya gönderilecek her içerik panelde incelenip onaylanmalıdır. Onay kutusu
-            işaretlenmeden hiçbir gönderim yapılmaz; içerik onaydan sonra değişirse onay geçersiz
-            sayılır.
+            Başvurular ilanın kendi sayfasından yapılır; işverene otomatik e-posta gönderilmez.
+            İlana özel CV'yi inceleyip onaylayın, ilan sayfasını açın ve metinleri forma
+            yapıştırın. İçerik onaydan sonra değişirse onay geçersiz sayılır.
           </p>
         </div>
         {application && (
@@ -160,8 +179,8 @@ export default function Approval({
                     <strong>İçeriği Doğruladım ve Onaylıyorum</strong>
                     <br />
                     <span className="small muted">
-                      Özgeçmiş ve kapak yazısının Referans Ana CV ile uyumlu olduğunu, uydurma
-                      yetkinlik bulunmadığını ve gönderimin bu onayla yapılacağını onaylıyorum.
+                      Özgeçmiş ve kapak yazısının Referans Ana CV ile uyumlu olduğunu ve uydurma
+                      yetkinlik bulunmadığını onaylıyorum.
                     </span>
                   </span>
                 </label>
@@ -174,7 +193,7 @@ export default function Approval({
                     onClick={() => approve('approve')}
                   >
                     {busy ? <span className="spinner" /> : null}
-                    Onayla ve Aktar
+                    Onayla ve İlan Sayfasını Aç
                   </button>
                   <button
                     className="btn"
@@ -182,7 +201,7 @@ export default function Approval({
                     disabled={!confirmed || busy}
                     onClick={approveOnly}
                   >
-                    Yalnızca Onayla (Gönderim Yapma)
+                    Yalnızca Onayla
                   </button>
                   <button
                     className="btn btn-danger"
@@ -199,86 +218,52 @@ export default function Approval({
             )}
           </Card>
 
-          <Card title="Aktarım kanalı ve içerik önizleme">
-            <div className="stack">
-              <Field label="Kanal">
-                <select
-                  className="select"
-                  value={channel}
-                  onChange={(e) => setChannel(e.target.value as Channel)}
-                >
-                  <option value="email">E-Posta Gönder</option>
-                  <option value="ats_api">ATS / Başvuru Sistemine Aktar</option>
-                  <option value="manual_portal">Manuel Portal Başvurusu</option>
-                </select>
-              </Field>
-
-              <Field
-                label={
-                  channel === 'email'
-                    ? 'Alıcı e-posta'
-                    : channel === 'ats_api'
-                      ? 'ATS hedefi / webhook adresi'
-                      : 'Başvuru bağlantısı'
-                }
-                hint={
-                  channel === 'ats_api'
-                    ? 'Özel ağ adresleri varsayılan olarak engellenir (ATS_ALLOW_PRIVATE_ENDPOINTS).'
-                    : channel === 'manual_portal'
-                      ? 'Boş bırakılırsa ilanın başvuru bağlantısı kullanılır.'
-                      : 'İlanda adres yoksa manuel giriniz.'
-                }
-              >
-                <input
-                  className="input"
-                  value={recipient}
-                  onChange={(e) => setRecipient(e.target.value)}
-                  placeholder={
-                    channel === 'email'
-                      ? 'ik@firma.com'
-                      : channel === 'ats_api'
-                        ? 'https://ats.example.com/api/apply'
-                        : 'https://.../basvuru'
-                  }
-                />
-              </Field>
-
-              {channel === 'email' && (
-                <>
-                  <Field label="Konu">
-                    <input
-                      className="input"
-                      value={subject}
-                      onChange={(e) => setSubject(e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Gövde">
-                    <textarea
-                      className="textarea"
-                      style={{ minHeight: 180 }}
-                      value={body}
-                      onChange={(e) => setBody(e.target.value)}
-                    />
-                  </Field>
-                  <label className="row-tight small">
-                    <input
-                      type="checkbox"
-                      checked={attachCv}
-                      onChange={(e) => setAttachCv(e.target.checked)}
-                    />
-                    Özgeçmişi ek olarak gönder
-                  </label>
-                </>
-              )}
-
-              {channel === 'manual_portal' && application && (
-                <div className="note">
-                  Manuel portalda dışarıya otomatik gönderim yapılmaz. Panel, kapak yazısını ve CV
-                  metnini kopyalanabilir/indirilebilir olarak sunar; başvuru formunu siz
-                  doldurursunuz.
+          <Card title="İlan bağlantısından başvuru">
+            {application ? (
+              <div className="stack">
+                <Field label="Başvuru bağlantısı" hint={pkg?.instructions}>
+                  <div className="small mono truncate">{applyUrl || '—'}</div>
+                </Field>
+                <div className="row">
+                  <a
+                    className={`btn${applyUrl ? '' : ' disabled'}`}
+                    href={applyUrl || undefined}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    aria-disabled={!applyUrl}
+                  >
+                    İlan sayfasını aç ↗
+                  </a>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => copy('İlana özel CV', application.tailored_cv_text)}
+                  >
+                    CV'yi kopyala
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => copy('Kapak yazısı', application.cover_letter)}
+                  >
+                    Kapak yazısını kopyala
+                  </button>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => download('ozgecmis.txt', application.tailored_cv_text)}
+                  >
+                    CV'yi indir (.txt)
+                  </button>
                 </div>
-              )}
-            </div>
+                <div className="note">
+                  İşverene otomatik gönderim yapılmaz. Formu ilan sayfasında siz doldurur ve
+                  gönderirsiniz; panel yalnızca onay ve başvuru kaydını tutar.
+                </div>
+              </div>
+            ) : (
+              <EmptyState message="Başvuru seçilmedi." />
+            )}
           </Card>
         </div>
 

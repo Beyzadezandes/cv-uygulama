@@ -1,0 +1,5 @@
+- Dış gönderimi yalnızca insan onayından sonra yapın.
+- Yalnızca kullanıcının kendi tanımladığı proxy'leri kullanın.
+- `robots.txt` yasaklıyorsa HTML kaynağını proxy ile de çekmeyin.
+- Referans Ana CV'yi değiştirmeyin; ilana özel özgeçmişleri onun temelinde üretin.
+- API kaynağı için asgari aralık dolmadan ağa çıkmayın; önceki yanıtı kullanın.

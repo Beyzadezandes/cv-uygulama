@@ -16,6 +16,7 @@ CrowdAI kullanılabiliyorsa model kararı ve gerekçeyi üretir; ancak:
 from __future__ import annotations
 
 import json
+import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
 from crowdai_client import CrowdAIClient, CrowdAIError, CrowdAINotConfigured, get_crowdai_client
@@ -96,6 +97,60 @@ def _compact_job(job: JobPosting, analysis: Optional[JobAnalysis]) -> str:
     )
 
 
+#: Başlık eşleştirmesi için alan grupları (ilan metni olmayan kaynaklarda kullanılır).
+_FIELD_GROUPS: Dict[str, Tuple[str, ...]] = {
+    "yazilim": (
+        "yazilim", "software", "developer", "gelistirici", "programci", "programmer", "full stack",
+        "fullstack", "full-stack", "frontend", "front-end", "backend", "back-end", "web", "mobil", "mobile",
+        "react", "python", "java", "javascript", "node", "fastapi", ".net", "devops",
+    ),
+    "bilisim": (
+        "bilisim", "bilgi islem", "bilgi teknolojileri", "it ", "sistem", "network", "ag ", "teknik destek",
+        "help desk", "helpdesk", "service desk", "siber", "guvenlik", "security", "donanim", "bilgisayar",
+    ),
+    "veri": ("veri", "data", "analist", "analyst", "yapay zeka", "machine learning", "bi ", "raporlama"),
+}
+
+#: Bu uzunluğun altındaki ilan metinleri gereksinim çıkarmak için yetersiz sayılır.
+_MIN_DESCRIPTION_CHARS = 200
+
+
+def _fold(text: str) -> str:
+    table = str.maketrans("ıİçÇğĞöÖşŞüÜâÂîÎûÛ", "iicCgGoOsSuUaAiIuU")
+    return f" {(text or '').translate(table).lower()} "
+
+
+def _has_word(folded: str, word: str) -> bool:
+    return re.search(rf"(?<![a-z0-9]){re.escape(word.strip())}(?![a-z0-9])", folded) is not None
+
+
+def _field_groups(text: str) -> set:
+    folded = _fold(text)
+    return {group for group, words in _FIELD_GROUPS.items() if any(_has_word(folded, w) for w in words)}
+
+
+def lacks_job_text(job: JobPosting, analysis: JobAnalysis) -> bool:
+    """İlanda gereksinim çıkarılabilecek metin yok mu? (Kariyer.net kartı, İŞKUR listesi…)"""
+    return (
+        not analysis.matched_skills
+        and not analysis.gap_skills
+        and len((job.description or "").strip()) < _MIN_DESCRIPTION_CHARS
+    )
+
+
+def title_matches_cv(cv: BaseCV, job: JobPosting) -> bool:
+    """İlan başlığı Ana CV'nin alanıyla (unvanlar, özet, beceriler) aynı alanda mı?"""
+    cv_parts = [cv.summary, " ".join(cv.skills)]
+    cv_parts += [f"{item.title} {item.company}" for item in cv.experience]
+    cv_parts += [f"{item.name} {item.role}" for item in cv.projects]
+    cv_parts += [f"{item.degree} {item.field}" for item in cv.education]
+    title_groups = _field_groups(job.title)
+    if title_groups & _field_groups(" ".join(p for p in cv_parts if p)):
+        return True
+    folded_title = _fold(job.title)
+    return any(len(skill) >= 3 and _has_word(folded_title, _fold(skill)) for skill in cv.skills)
+
+
 def _local_reasons(job: JobPosting, analysis: JobAnalysis) -> List[str]:
     """Yerel (deterministik) gerekçe üretimi."""
     reasons: List[str] = []
@@ -138,6 +193,21 @@ def local_select(
     selections: List[JobSelection] = []
     for rank, (score, job, analysis) in enumerate(scored, start=1):
         verdict = _verdict_for(score, min_score, review_score)
+        reasons = _local_reasons(job, analysis)
+        if lacks_job_text(job, analysis):
+            # Gereksinim metni yoksa puan anlamsızdır: otomatik "seçildi" de "reddedildi" de
+            # denmez; başlık CV alanıyla örtüşüyorsa insan incelemesine bırakılır.
+            if title_matches_cv(cv, job):
+                verdict = "review"
+                reasons = [
+                    "Kaynak ilan metnini vermiyor (yalnızca başlık); başlık Ana CV'nizin alanıyla örtüşüyor. "
+                    "Gereksinimleri ilan sayfasından kontrol edin."
+                ] + ([f"Şirket: {job.company}."] if job.company else [])
+            else:
+                verdict = "rejected"
+                reasons = ["Kaynak ilan metnini vermiyor; başlık Ana CV'nizin alanıyla örtüşmüyor."] + (
+                    [f"Şirket: {job.company}."] if job.company else []
+                )
         selections.append(
             JobSelection(
                 id=new_id("sel_"),
@@ -145,7 +215,7 @@ def local_select(
                 verdict=verdict,
                 match_score=score,
                 rank=rank,
-                reasons=_local_reasons(job, analysis),
+                reasons=reasons,
                 matched_skills=analysis.matched_skills,
                 gap_skills=analysis.gap_skills,
                 provider="local",

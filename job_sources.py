@@ -38,16 +38,75 @@ class SourceAdapter:
     location_selectors: List[str] = field(default_factory=list)
     description_selectors: List[str] = field(default_factory=list)
     param_name: str = "q"
+    #: Konum parametresi; boşsa konum adrese eklenmez (sitenin desteklemediği durumlar).
+    location_param: str = "location"
+    #: Bu seçicilerden birini içeren kartlar atlanır (ör. aramayla ilgisiz "Sponsorlu İlan").
+    skip_selectors: List[str] = field(default_factory=list)
+    #: Çalışma modeli / tam-yarı zamanlı bilgisi.
+    employment_selectors: List[str] = field(default_factory=list)
+    #: Liste seçicileri hiçbir şey bulamazsa kullanılan genel yedek: ilan
+    #: bağlantılarında geçen yol parçaları (ör. "/is-ilani/").
+    fallback_link_patterns: List[str] = field(default_factory=list)
+    #: Liste kartı yeterli bilgi veriyorsa ilan detay sayfaları çekilmez (siteye yük/engellenme).
+    detail_fetch: bool = True
+    #: Aynı arama için asgari aralık (sn). Dolmadan siteye çıkılmaz; kayıtlı ilanlar kullanılır.
+    min_interval_seconds: int = 30 * 60
+    #: ASP.NET WebForms araması: sayfa GET ile alınır, form alanları (ViewState) korunarak
+    #: `postback_query_field` = sorgu ve `__EVENTTARGET` = `postback_target` ile POST edilir.
+    postback_target: str = ""
+    postback_query_field: str = ""
+    #: Özel ayrıştırıcı (seçici tabanlı `parse` yerine).
+    parser: Optional[Callable[[str, str], List[RawJob]]] = None
+    kind: str = "html"
+    requires_key: bool = False
+    site_url: str = ""
+    attribution: str = ""
 
-    def build_url(self, query: str = "", location: str = "") -> str:
-        """Arama terimini kaynağın beklediği parametre biçimine çevirir."""
-        if not query:
-            return self.search_url
-        separator = "&" if "?" in self.search_url else "?"
+    def is_configured(self, api_key: str = "") -> bool:
+        return True
+
+    @property
+    def uses_postback(self) -> bool:
+        return bool(self.postback_target and self.postback_query_field)
+
+    def postback_form(self, html: str, query: str) -> Dict[str, str]:
+        """Arama sayfasındaki formun mevcut alanlarını (ViewState dâhil) sorguyla doldurur."""
+        soup = BeautifulSoup(html or "", "html.parser")
+        form = soup.find("form") or soup
+        data: Dict[str, str] = {}
+        for field_node in form.find_all("input"):
+            name = field_node.get("name")
+            kind = (field_node.get("type") or "text").lower()
+            if not name or kind in {"submit", "button", "image", "file", "reset"}:
+                continue
+            if kind in {"checkbox", "radio"} and not field_node.has_attr("checked"):
+                continue
+            data[name] = field_node.get("value") or ""
+        for select in form.find_all("select"):
+            name = select.get("name")
+            if not name:
+                continue
+            chosen = select.find("option", selected=True) or select.find("option")
+            data[name] = (chosen.get("value") if chosen else "") or ""
+        data[self.postback_query_field] = query
+        data["__EVENTTARGET"] = self.postback_target
+        data["__EVENTARGUMENT"] = ""
+        return data
+
+    def build_url(self, query: str = "", location: str = "", base_url: str = "") -> str:
+        """Arama terimini kaynağın beklediği parametre biçimine çevirir.
+
+        `base_url` verilirse (ör. `.env` içindeki `*_SEARCH_URL`) varsayılan adres yerine
+        o kullanılır.
+        """
+        root = base_url or self.search_url
+        if not query or self.uses_postback or not self.param_name:
+            return root
+        separator = "&" if "?" in root else "?"
         params = {self.param_name: query}
-        if location:
-            params["location"] = location
-        return f"{self.search_url}{separator}{urlencode(params)}"
+        if location and self.location_param:
+            params[self.location_param] = location
+        return f"{root}{separator}{urlencode(params)}"
 
     # ------------------------------------------------------------------ #
     def _first_text(self, node, selectors: List[str]) -> str:
@@ -86,8 +145,16 @@ class SourceAdapter:
         jobs: List[RawJob] = []
         seen: set[str] = set()
 
-        for node in self._candidate_nodes(soup):
+        nodes = self._candidate_nodes(soup)
+        if not nodes:
+            return self._fallback_parse(soup, base_url)
+
+        for node in nodes:
+            if any(self._safe_select(node, selector) for selector in self.skip_selectors):
+                continue
             link = self._first_link(node, self.link_selectors, base_url)
+            if not link and node.name == "a" and node.get("href"):
+                link = urljoin(base_url, str(node.get("href")).strip())  # kartın kendisi bağlantı
             title = self._first_text(node, self.title_selectors)
             if not link and not title:
                 continue
@@ -106,7 +173,7 @@ class SourceAdapter:
                     "title": title or self._title_from_link(link),
                     "company": company,
                     "location": location,
-                    "employment_type": "",
+                    "employment_type": self._first_text(node, self.employment_selectors),
                     "description": description,
                     "apply_url": link,
                     "content_hash": sha256_hex(
@@ -115,6 +182,54 @@ class SourceAdapter:
                 }
             )
         return jobs
+
+    def _fallback_parse(self, soup: BeautifulSoup, base_url: str) -> List[RawJob]:
+        """Liste seçicileri tutmadığında bağlantı kalıbına göre ilan başlıkları çıkarır.
+
+        Site tasarımı değiştiğinde bile ilan bağlantılarını yakalar; şirket/konum
+        bilgisi bulunamayabilir (boş bırakılır, uydurulmaz).
+        """
+        patterns = [p.lower() for p in self.fallback_link_patterns]
+        if not patterns:
+            return []
+        jobs: List[RawJob] = []
+        seen: set[str] = set()
+        for anchor in soup.find_all("a", href=True):
+            href = str(anchor.get("href") or "").strip()
+            if not href or href.startswith(("#", "javascript:", "mailto:")):
+                continue
+            absolute = urljoin(base_url, href)
+            path = urlparse(absolute).path.lower()
+            if not any(pattern in path for pattern in patterns):
+                continue
+            # Yalnızca arama/kategori sayfası değil, tekil ilan sayfası olmalı.
+            if path.rstrip("/").split("/")[-1] in {p.strip("/").split("/")[-1] for p in patterns}:
+                continue
+            title = " ".join(anchor.get_text(" ", strip=True).split())
+            if len(title) < 4 or absolute in seen:
+                continue
+            seen.add(absolute)
+            jobs.append(
+                {
+                    "source": self.key,
+                    "external_id": self.external_id_from(absolute, title, ""),
+                    "title": title[:160],
+                    "company": "",
+                    "location": "",
+                    "employment_type": "",
+                    "description": "",
+                    "apply_url": absolute,
+                    "content_hash": sha256_hex(f"{self.key}|{absolute}|{title}"),
+                }
+            )
+        return jobs
+
+    @staticmethod
+    def _safe_select(node, selector: str):
+        try:
+            return node.select_one(selector)
+        except Exception:
+            return None
 
     def _candidate_nodes(self, soup: BeautifulSoup) -> List:
         for selector in self.list_item_selectors:
@@ -211,17 +326,82 @@ def _jsonld_jobs(soup: BeautifulSoup, source: str, base_url: str) -> List[RawJob
     return jobs
 
 
+_ISKUR_DETAIL_URL = "https://esube.iskur.gov.tr/Istihdam/AcikIsIlanDetay.aspx"
+
+
+def _parse_iskur(html: str, base_url: str = "") -> List[RawJob]:
+    """İŞKUR "Açık İş İlanları" sonuç tablosu.
+
+    Her satırda `PopupJobDetails('<ilan no>','<işyeri türü>',…)` bağlantısı, çalışma
+    şekli ve çalışma yeri bulunur. İşyeri adı yalnızca üye girişiyle görünür; boş
+    bırakılır (uydurulmaz).
+    """
+    soup = BeautifulSoup(html or "", "html.parser")
+    jobs: List[RawJob] = []
+    seen: set[str] = set()
+    for anchor in soup.select("a[id*='ctlGridAcikIslerListeDetail'][onclick*='PopupJobDetails']"):
+        match = re.search(r"PopupJobDetails\('(?P<id>\d+)'\s*,\s*'(?P<kind>[^']*)'", anchor.get("onclick") or "")
+        if not match or match.group("id") in seen:
+            continue
+        ilan_no, kind = match.group("id"), match.group("kind")
+        seen.add(ilan_no)
+        row = anchor.find_parent("tr")
+        title = " ".join(anchor.get_text(" ", strip=True).split())
+
+        def cell(suffix: str) -> str:
+            node = row.select_one(f"span[id$='{suffix}']") if row else None
+            return " ".join(node.get_text(" ", strip=True).split()) if node else ""
+
+        location = cell("ctlCalismaYeriDL")
+        place = re.search(r"Çalışma Yeri:\s*([^)]+)\)", location)
+        if place:
+            location = place.group(1).strip()
+        employment = " / ".join(p for p in (cell("ctlCalismaPeriyotDL"), cell("ctlCalismaSekliDL")) if p)
+        deadline = cell("ctlSonBasvuruTarihi")
+        description = " · ".join(
+            p for p in (
+                f"İşyeri türü: {kind}" if kind else "",
+                f"Son başvuru: {deadline}" if deadline else "",
+                f"İŞKUR ilan no: {ilan_no}",
+            ) if p
+        )
+        link = f"{_ISKUR_DETAIL_URL}?{urlencode({'uiID': ilan_no, 'isyeriTuru': kind})}"
+        jobs.append(
+            {
+                "source": "iskur",
+                "external_id": f"iskur:{ilan_no}",
+                "title": title,
+                "company": "",
+                "location": location,
+                "employment_type": employment,
+                "description": description,
+                "apply_url": link,
+                "content_hash": sha256_hex(f"iskur|{ilan_no}|{title}|{location}|{deadline}"),
+            }
+        )
+    return jobs
+
+
 SOURCES: Dict[str, SourceAdapter] = {
     "kariyer.net": SourceAdapter(
         key="kariyer.net",
         display_name="Kariyer.net",
         search_url="https://www.kariyer.net/is-ilanlari",
-        list_item_selectors=["li.ilan-item", "div.ilan-liste li", "div[data-id^='ilan']"],
-        link_selectors=["a.ilan-detay-link", "a[href*='/is-ilanlari/']", "a[href*='/is-ilan/']"],
-        title_selectors=["h4.ilan-title", ".ilan-title", "h3", "h4"],
-        company_selectors=[".ilan-firma", ".firma-adi", "[class*='company']"],
-        location_selectors=[".ilan-yer", ".il-yeri", "[class*='location']"],
-        description_selectors=[".ilan-aciklama", ".ilan-ozet", "[class*='aciklama']"],
+        # Site arama kutusu "?kw=" kullanır; "?q=" yok sayılıp genel liste döner.
+        param_name="kw",
+        location_param="",
+        list_item_selectors=["a[data-test='ad-card-item']", "a.k-ad-card", "li.ilan-item"],
+        link_selectors=["a[href*='/is-ilani/']"],
+        title_selectors=["[data-test='ad-card-title']", ".k-ad-card-title", ".ilan-title"],
+        company_selectors=["[data-test='subtitle']", ".subtitle", ".ilan-firma"],
+        location_selectors=["[data-test='location']", ".location", ".il-yeri"],
+        employment_selectors=["[data-test='work-model']", ".work-model"],
+        description_selectors=[],
+        skip_selectors=["[data-test='ad-card-sponsored-item-title']", ".sponsored-title"],
+        # Detay sayfası toplu çekimi bot korumasını (403 "Access denied") tetikliyor.
+        detail_fetch=False,
+        min_interval_seconds=60 * 60,
+        fallback_link_patterns=["/is-ilani/"],
     ),
     "linkedin": SourceAdapter(
         key="linkedin",
@@ -238,24 +418,13 @@ SOURCES: Dict[str, SourceAdapter] = {
     "iskur": SourceAdapter(
         key="iskur",
         display_name="İŞKUR",
-        search_url="https://esube.iskur.gov.tr/iskatilim/isara",
-        list_item_selectors=["div.ilan-liste-item", "div[data-ilan-id]", "li.ilan-item"],
-        link_selectors=["a[href*='is-ilan-detay']", "a.ilan-detay", "a[href*='/isara/']"],
-        title_selectors=[".ilan-baslik", "h5", "h4"],
-        company_selectors=[".firma-adi", ".ilan-firma"],
-        location_selectors=[".il-yeri", ".location"],
-        description_selectors=[".ilan-aciklama", ".aciklama"],
-    ),
-    "kariyer_kapisi": SourceAdapter(
-        key="kariyer_kapisi",
-        display_name="Kariyer Kapısı",
-        search_url="https://kariyerkapisi.gov.tr/is-ilanlari",
-        list_item_selectors=["div.ilan-card", "article.ilan", "div.card"],
-        link_selectors=["a[href*='/is-ilanlari/']", "a.ilan-baslik"],
-        title_selectors=[".ilan-baslik", "h3", "h4"],
-        company_selectors=[".kurum-adi", ".firma-adi"],
-        location_selectors=[".il-yeri", ".sehir"],
-        description_selectors=[".ilan-aciklama", ".ozet"],
+        # Eski "/iskatilim/isara" adresi 404 veriyor; arama ASP.NET formu ile yapılır.
+        search_url="https://esube.iskur.gov.tr/Istihdam/AcikIsIlanAra.aspx",
+        postback_target="ctl04$ctlAcikIsPageCommand$CommandItem_Search",
+        postback_query_field="ctl04$ctlArananMetin2",
+        parser=_parse_iskur,
+        detail_fetch=False,
+        location_param="",
     ),
     "isin_olsun": SourceAdapter(
         key="isin_olsun",
@@ -267,16 +436,25 @@ SOURCES: Dict[str, SourceAdapter] = {
         company_selectors=[".firma-adi", ".company-name"],
         location_selectors=[".il-yeri", ".konum"],
         description_selectors=[".ilan-aciklama", ".ozet"],
+        fallback_link_patterns=["/is-ilanlari/"],
     ),
 }
 
 
 def get_adapter(source: str) -> Optional[SourceAdapter]:
+    """HTML kaynağı adaptörü (API kaynakları için `job_apis.get_api_source`)."""
     return SOURCES.get(source.strip().lower())
 
 
-def list_sources() -> List[SourceAdapter]:
-    return list(SOURCES.values())
+def list_sources() -> list:
+    """Tüm kaynaklar: önce API tabanlılar, sonra HTML ayrıştıranlar."""
+    from job_apis import list_api_sources
+
+    return [*list_api_sources(), *SOURCES.values()]
+
+
+def known_source_keys() -> List[str]:
+    return [source.key for source in list_sources()]
 
 
 def parse_html(source: str, html: str, base_url: str = "") -> List[RawJob]:
@@ -284,6 +462,8 @@ def parse_html(source: str, html: str, base_url: str = "") -> List[RawJob]:
     adapter = get_adapter(source)
     if adapter is None:
         return []
+    if adapter.parser is not None:
+        return adapter.parser(html, base_url or adapter.search_url)
     soup = BeautifulSoup(html or "", "html.parser")
     structured = _jsonld_jobs(soup, adapter.key, base_url or adapter.search_url)
     if structured:
