@@ -924,39 +924,252 @@ class CvFileError(ValueError):
     """Dosya okunamadığında kullanıcıya gösterilecek açıklamayı taşır."""
 
 
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+
+
+def _ooxml_lines(root: object) -> List[str]:
+    """Bir Word XML parçasındaki tüm paragrafları belge sırasıyla düz satırlara çevirir.
+
+    Hazır CV şablonları içeriği yalnızca gövde paragraflarında tutmaz: tablolar,
+    içerik denetimleri (``w:sdt``) ve metin kutuları (``w:txbxContent``) da
+    dolaşılır. Metin kutuları DrawingML ve VML olarak iki kez saklandığından
+    ``mc:Fallback`` kopyası atlanır.
+    """
+    w = f"{{{_W_NS}}}"
+    fallback = f"{{{_MC_NS}}}Fallback"
+    lines: List[str] = []
+
+    def paragraph(p: object) -> None:
+        parts: List[str] = []
+        boxes: List[object] = []
+
+        def runs(node: object) -> None:
+            for child in node:  # type: ignore[attr-defined]
+                tag = child.tag
+                if tag == fallback:
+                    continue
+                if tag == f"{w}txbxContent":
+                    boxes.append(child)
+                    continue
+                if tag == f"{w}t":
+                    parts.append(child.text or "")
+                elif tag in (f"{w}tab", f"{w}ptab"):
+                    parts.append("\t")
+                elif tag in (f"{w}br", f"{w}cr"):
+                    parts.append("\n")
+                elif tag == f"{w}p":  # iç içe paragraf (nadiren) ayrı satır olur
+                    paragraph(child)
+                    continue
+                runs(child)
+
+        runs(p)
+        text = "".join(parts)
+        if text.strip():
+            lines.extend(text.split("\n"))
+        for box in boxes:
+            block(box)
+
+    def block(node: object) -> None:
+        for child in node:  # type: ignore[attr-defined]
+            tag = child.tag
+            if tag == f"{w}p":
+                paragraph(child)
+            elif tag == fallback:
+                continue
+            else:  # tbl, tr, tc, sdt, sdtContent, customXml, AlternateContent/Choice ...
+                block(child)
+
+    block(root)
+    return lines
+
+
 def _docx_text(raw: bytes) -> str:
     import io
 
     import docx
 
     document = docx.Document(io.BytesIO(raw))
+    body = _ooxml_lines(document.element.body)
+
+    # Üst / alt bilgi: birçok şablon adı ve iletişim bilgisini buraya koyar.
+    header: List[str] = []
+    footer: List[str] = []
+    for section in document.sections:
+        for part, target in (
+            (section.first_page_header, header),
+            (section.header, header),
+            (section.first_page_footer, footer),
+            (section.footer, footer),
+        ):
+            try:
+                if part.is_linked_to_previous and target:
+                    continue
+                for line in _ooxml_lines(part._element):
+                    if line.strip() and line not in target and line not in body:
+                        target.append(line)
+            except Exception:  # bozuk üstbilgi metni gövdeyi engellememeli
+                continue
+    # CV şablonlarında alt bilgi çoğunlukla iletişim bilgisidir; iletişim alanları
+    # CV'nin başından okunduğu için üst bilginin hemen ardına konur.
+    return "\n".join(header + footer + body)
+
+
+def _decode_text(raw: bytes) -> str:
+    """Düz metin dosyasını kodlamasını tahmin ederek çözer.
+
+    Windows Not Defteri dosyaları UTF-8 (BOM'lu/BOM'suz), UTF-16 ("Unicode") veya
+    ANSI (Türkçe sistemlerde Windows-1254) olarak kaydedebilir.
+    """
+    boms = (
+        (b"\xef\xbb\xbf", "utf-8-sig"),
+        (b"\xff\xfe\x00\x00", "utf-32"),
+        (b"\x00\x00\xfe\xff", "utf-32"),
+        (b"\xff\xfe", "utf-16"),
+        (b"\xfe\xff", "utf-16"),
+    )
+    text: Optional[str] = None
+    for bom, encoding in boms:
+        if raw.startswith(bom):
+            text = raw.decode(encoding, errors="replace")
+            break
+    if text is None:
+        sample = raw[:4000]
+        # BOM'suz UTF-16: ASCII karakterlerin yarısı sıfır baytıdır.
+        if sample and sample.count(b"\x00") > len(sample) // 4:
+            even_zero = sample[0::2].count(0)
+            odd_zero = sample[1::2].count(0)
+            text = raw.decode("utf-16-be" if even_zero > odd_zero else "utf-16-le", errors="replace")
+        else:
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                text = raw.decode("cp1254", errors="replace")
+    text = text.replace("\ufeff", "")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _odt_text(raw: bytes) -> str:
+    """OpenDocument metin (.odt — LibreOffice/Google Dokümanlar) dosyasından düz metin."""
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    ns = "urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+    t = f"{{{ns}}}"
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        root = ElementTree.fromstring(archive.read("content.xml"))
     lines: List[str] = []
 
-    # Paragraf ve tabloları belgedeki sırasıyla dolaş; birçok CV şablonu
-    # içeriği tablo hücrelerinde tutar.
-    from docx.table import Table
-    from docx.text.paragraph import Paragraph
+    def inline(node: ElementTree.Element, parts: List[str]) -> None:
+        if node.text:
+            parts.append(node.text)
+        for child in node:
+            if child.tag == f"{t}s":
+                parts.append(" " * int(child.get(f"{t}c", "1")))
+            elif child.tag == f"{t}tab":
+                parts.append("\t")
+            elif child.tag == f"{t}line-break":
+                parts.append("\n")
+            elif child.tag not in (f"{t}note", f"{t}annotation"):
+                inline(child, parts)
+            if child.tail:
+                parts.append(child.tail)
 
-    def walk_table(table: "Table") -> None:
-        for row in table.rows:
-            seen = set()
-            for cell in row.cells:
-                if id(cell._tc) in seen:  # birleştirilmiş hücre tekrarı
-                    continue
-                seen.add(id(cell._tc))
-                for paragraph in cell.paragraphs:
-                    if paragraph.text.strip():
-                        lines.append(paragraph.text)
-                for inner in cell.tables:
-                    walk_table(inner)
-
-    for child in document.element.body.iterchildren():
-        tag = child.tag.rsplit("}", 1)[-1]
-        if tag == "p":
-            lines.append(Paragraph(child, document).text)
-        elif tag == "tbl":
-            walk_table(Table(child, document))
+    for node in root.iter():
+        if node.tag in (f"{t}p", f"{t}h"):
+            parts: List[str] = []
+            inline(node, parts)
+            text = "".join(parts)
+            if text.strip():
+                lines.extend(text.split("\n"))
     return "\n".join(lines)
+
+
+def _rtf_text(raw: bytes) -> str:
+    """RTF dosyasından düz metin (bağımlılıksız, CV metni için yeterli basit çözümleyici)."""
+    data = raw.decode("latin-1")
+    codepage = "cp1254"
+    match = re.search(r"\\ansicpg(\d+)", data)
+    if match:
+        codepage = f"cp{match.group(1)}"
+    skip_words = {
+        "fonttbl", "colortbl", "stylesheet", "info", "pict", "header", "footer", "headerl", "headerr",
+        "footerl", "footerr", "object", "themedata", "colorschememapping", "datastore", "latentstyles",
+        "listtable", "listoverridetable", "rsidtbl", "generator", "xmlnstbl", "mmathPr", "fldinst",
+    }
+    out: List[str] = []
+    pending = bytearray()
+    stack: List[tuple] = []
+    skip = False
+    uc = 1
+    pos = 0
+    token = re.compile(r"\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\(.)|([{}])|([^\\{}\r\n]+)|[\r\n]+", re.S)
+
+    def flush() -> None:
+        if pending:
+            out.append(pending.decode(codepage, errors="replace"))
+            pending.clear()
+
+    ignore_next = 0
+    while pos < len(data):
+        m = token.match(data, pos)
+        if not m:
+            pos += 1
+            continue
+        pos = m.end()
+        word, arg, hexcode, symbol, brace, plain = m.groups()
+        if brace == "{":
+            stack.append((skip, uc))
+            continue
+        if brace == "}":
+            skip, uc = stack.pop() if stack else (False, 1)
+            continue
+        if skip:
+            if word == "bin" and arg:
+                pos += int(arg)
+            continue
+        if ignore_next and (hexcode or plain):
+            if plain:
+                consumed = min(ignore_next, len(plain))
+                plain = plain[consumed:]
+                ignore_next -= consumed
+            else:
+                ignore_next -= 1
+                continue
+        if hexcode:
+            pending.append(int(hexcode, 16))
+            continue
+        flush()
+        if word:
+            if word in skip_words:
+                skip = True
+            elif word == "uc" and arg:
+                uc = int(arg)
+            elif word == "u" and arg:
+                code = int(arg)
+                out.append(chr(code + 65536 if code < 0 else code))
+                ignore_next = uc
+            elif word in ("par", "line", "sect", "page", "row"):
+                out.append("\n")
+            elif word in ("tab", "cell"):
+                out.append("\t")
+            elif word in ("emdash", "endash"):
+                out.append("–")
+            elif word == "bullet":
+                out.append("•")
+        elif symbol:
+            if symbol == "*":
+                skip = True
+            elif symbol in "\\{}":
+                out.append(symbol)
+            elif symbol == "~":
+                out.append(" ")
+        elif plain:
+            out.append(plain)
+    flush()
+    text = "".join(out)
+    return "\n".join(line.rstrip() for line in text.split("\n"))
 
 
 def _pdf_links(reader: object) -> List[str]:
@@ -1020,8 +1233,8 @@ def _with_links(text: str, links: List[str]) -> str:
 def extract_cv_text(filename: str, raw: bytes) -> str:
     """Yüklenen CV dosyasından düz metin çıkarır.
 
-    PDF, DOCX (Word), TXT/MD ve JSON desteklenir. Eski `.doc` biçimi
-    desteklenmez; Word'de "Farklı Kaydet → .docx" ile dönüştürülmelidir.
+    PDF, DOCX (Word), ODT, RTF, TXT/MD/CSV ve JSON desteklenir. Eski `.doc`
+    biçimi desteklenmez; Word'de "Farklı Kaydet → .docx" ile dönüştürülmelidir.
     """
     import json
 
@@ -1031,9 +1244,12 @@ def extract_cv_text(filename: str, raw: bytes) -> str:
     if len(raw) > MAX_CV_FILE_BYTES:
         raise CvFileError("Dosya 10 MB sınırını aşıyor.")
     if name.endswith(".doc"):
-        raise CvFileError(
-            "Eski Word (.doc) biçimi desteklenmiyor. Word'de 'Farklı Kaydet' ile .docx olarak kaydedip tekrar yükleyin."
-        )
+        if raw.lstrip()[:5] == b"{\\rtf":  # bazı programlar RTF'yi .doc uzantısıyla kaydeder
+            name = name[:-4] + ".rtf"
+        else:
+            raise CvFileError(
+                "Eski Word (.doc) biçimi desteklenmiyor. Word'de 'Farklı Kaydet' ile .docx olarak kaydedip tekrar yükleyin."
+            )
 
     if name.endswith(".pdf"):
         try:
@@ -1042,9 +1258,22 @@ def extract_cv_text(filename: str, raw: bytes) -> str:
             from pypdf import PdfReader
 
             reader = PdfReader(io.BytesIO(raw))
+            if reader.is_encrypted:
+                # Yalnızca "açma parolası" olmayan (kopyalama/yazdırma kısıtlı) PDF'ler açılabilir.
+                try:
+                    unlocked = reader.decrypt("")
+                except Exception as exc:
+                    raise CvFileError(
+                        "PDF şifreli ve bu şifreleme türü okunamıyor. PDF'i şifresiz kaydedip veya Word dosyası olarak yükleyin."
+                    ) from exc
+                if not unlocked:
+                    raise CvFileError("PDF parola korumalı. Parolasız bir kopyasını yükleyin.")
             text = "\n".join((page.extract_text() or "") for page in reader.pages)
+        except CvFileError:
+            raise
         except Exception as exc:  # pypdf çok çeşitli hatalar fırlatabilir
             raise CvFileError(f"PDF okunamadı: {exc}") from exc
+        text = text.replace("\r\n", "\n").replace("\r", "\n")
         if not text.strip():
             raise CvFileError(
                 "PDF'ten metin çıkarılamadı. Dosya taranmış bir görüntü olabilir; metin tabanlı PDF veya Word dosyası yükleyin."
@@ -1058,16 +1287,32 @@ def extract_cv_text(filename: str, raw: bytes) -> str:
         if not text.strip():
             raise CvFileError("Dosyadan metin çıkarılamadı.")
         return _with_links(text, _docx_links(raw))
-    if name.endswith(".json"):
+    if name.endswith(".odt"):
         try:
-            payload = json.loads(raw.decode("utf-8", errors="replace"))
+            text = _odt_text(raw)
+        except Exception as exc:
+            raise CvFileError(f"ODT dosyası okunamadı: {exc}") from exc
+    elif name.endswith(".rtf"):
+        if raw.lstrip()[:5] != b"{\\rtf":
+            raise CvFileError("Dosya geçerli bir RTF belgesi değil.")
+        try:
+            text = _rtf_text(raw)
+        except Exception as exc:
+            raise CvFileError(f"RTF dosyası okunamadı: {exc}") from exc
+    elif name.endswith(".json"):
+        try:
+            payload = json.loads(_decode_text(raw))
         except ValueError as exc:
             raise CvFileError(f"JSON okunamadı: {exc}") from exc
         text = json.dumps(payload, ensure_ascii=False, indent=2)
-    elif name.endswith((".txt", ".md", ".csv")) or "." not in name:
-        text = raw.decode("utf-8", errors="replace")
+    elif name.endswith((".txt", ".md", ".csv", ".text")) or "." not in name:
+        if raw[:4] == b"%PDF" or raw[:2] == b"PK":
+            raise CvFileError("Dosya içeriği düz metin değil (PDF veya Word olabilir). Doğru uzantıyla yükleyin.")
+        text = _decode_text(raw)
     else:
-        raise CvFileError("Desteklenmeyen dosya türü. PDF, Word (.docx) veya metin (.txt) dosyası yükleyin.")
+        raise CvFileError(
+            "Desteklenmeyen dosya türü. PDF, Word (.docx), ODT, RTF veya metin (.txt) dosyası yükleyin."
+        )
 
     if not text.strip():
         raise CvFileError("Dosyadan metin çıkarılamadı.")

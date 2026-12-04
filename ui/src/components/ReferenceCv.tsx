@@ -57,14 +57,9 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
   const handleFile = async (file: File | undefined) => {
     if (!file || busy) return
     const name = file.name.toLowerCase()
-    if (name.endsWith('.doc')) {
-      setError(
-        "Eski Word (.doc) biçimi desteklenmiyor. Word'de 'Farklı Kaydet' ile .docx olarak kaydedip tekrar yükleyin.",
-      )
-      return
-    }
-    if (!/\.(pdf|docx|txt|md)$/.test(name)) {
-      setError('Desteklenmeyen dosya türü. PDF, Word (.docx) veya metin (.txt) dosyası seçin.')
+    // .doc sunucuya gider: RTF içerikli .doc okunur, gerçek eski Word için açıklayıcı hata döner.
+    if (!/\.(pdf|docx|doc|odt|rtf|txt|md)$/.test(name)) {
+      setError('Desteklenmeyen dosya türü. PDF, Word (.docx), ODT, RTF veya metin (.txt) dosyası seçin.')
       return
     }
     setBusy(true)
@@ -127,7 +122,7 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
 
       <Card
         title="CV dosyası yükle"
-        subtitle="PDF veya Word (.docx) dosyanızdan bilgiler otomatik okunur; kaydetmeden önce aşağıda kontrol edebilirsiniz."
+        subtitle="PDF, Word (.docx), ODT, RTF veya TXT dosyanızdan bilgiler otomatik okunur; kaydetmeden önce aşağıda kontrol edebilirsiniz."
       >
         <div
           className={`dropzone${dragOver ? ' is-over' : ''}${busy ? ' is-busy' : ''}`}
@@ -156,14 +151,14 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
           <span className="dropzone-title">
             {busy ? 'Dosya okunuyor…' : 'Dosyayı buraya sürükleyin veya tıklayıp seçin'}
           </span>
-          <span className="muted small">PDF, Word (.docx), TXT · en fazla 10 MB</span>
+          <span className="muted small">PDF, Word (.docx), ODT, RTF, TXT · en fazla 10 MB</span>
           {uploadedName && !busy && <Badge tone="accent">Son yüklenen: {uploadedName}</Badge>}
         </div>
         <input
           ref={fileInput}
           type="file"
           hidden
-          accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
+          accept=".pdf,.docx,.doc,.odt,.rtf,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/rtf,text/rtf,text/plain"
           onChange={(e) => void handleFile(e.target.files?.[0])}
         />
       </Card>
