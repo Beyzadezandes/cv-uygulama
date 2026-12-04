@@ -756,6 +756,13 @@ def parse_cv_text(text: str) -> BaseCV:
     if not text:
         return cv
 
+    # Kariyer Kapısı "Kariyer Özeti" dökümü kendine özgü bir yapıdadır.
+    from jobmatch.cv.kariyer_ozeti import parse_kariyer_ozeti
+
+    special = parse_kariyer_ozeti(text)
+    if special is not None:
+        return special
+
     lines = _join_broken_lines(
         [
             _BROKEN_SEP_RE.sub("–", line)
