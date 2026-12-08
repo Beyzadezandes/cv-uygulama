@@ -7,6 +7,7 @@ import {
   IconBriefcase,
   IconCheckCircle,
   IconDashboard,
+  IconFile,
   IconMenu,
   IconMoon,
   IconSearch,
@@ -17,6 +18,7 @@ import {
 } from './components/icons'
 import ReferenceCv from './components/ReferenceCv'
 import Studio from './components/Studio'
+import GeneratedCvs from './components/GeneratedCvs'
 import Approval from './components/Approval'
 import ProxySettings from './components/ProxySettings'
 import Automation from './components/Automation'
@@ -33,7 +35,7 @@ import type {
   TailoredApplication,
 } from './types'
 
-type SectionKey = 'overview' | 'jobs' | 'basecv' | 'studio' | 'approval' | 'proxy' | 'automation'
+type SectionKey = 'overview' | 'jobs' | 'basecv' | 'studio' | 'cvs' | 'approval' | 'proxy' | 'automation'
 
 const NAV_GROUPS: { title: string; items: { key: SectionKey; label: string; hint: string; icon: ReactNode }[] }[] = [
   {
@@ -48,6 +50,7 @@ const NAV_GROUPS: { title: string; items: { key: SectionKey; label: string; hint
     items: [
       { key: 'basecv', label: 'Referans Ana CV', hint: 'Değişmez referans özgeçmiş', icon: <IconUser /> },
       { key: 'studio', label: 'CV & Kapak Yazısı', hint: 'İlana özel CV ve kapak yazısı stüdyosu', icon: <IconSparkles /> },
+      { key: 'cvs', label: 'Üretilen CV’lerim', hint: 'İlana özel CV PDF’leri: önizle, indir, yönet', icon: <IconFile /> },
       { key: 'approval', label: 'Onay ve Başvuru', hint: 'İnsan onayı ve ilan linkinden başvuru', icon: <IconCheckCircle /> },
     ],
   },
@@ -374,6 +377,16 @@ export default function App() {
             application={application}
             onApplicationChange={handleTailored}
             onGoToApproval={() => setSection('approval')}
+          />
+        )}
+
+        {section === 'cvs' && (
+          <GeneratedCvs
+            jobs={jobs}
+            applications={applications}
+            offline={offline}
+            refreshKey={refreshKey}
+            onApplicationsChanged={reloadApplications}
           />
         )}
 

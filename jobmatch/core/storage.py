@@ -19,6 +19,7 @@ from jobmatch.core.models import (
     BaseCV,
     DispatchLog,
     DispatchLogView,
+    GeneratedCV,
     JobAnalysis,
     JobPosting,
     JobSelection,
@@ -163,6 +164,27 @@ CREATE TABLE IF NOT EXISTS scrape_runs (
     status     TEXT NOT NULL DEFAULT 'ok'
 );
 CREATE INDEX IF NOT EXISTS idx_scrape_runs_started ON scrape_runs(started_at);
+
+-- İlana özel CV'lerin PDF kayıtları. İlan silinse de kayıt (ve PDF) kalır.
+CREATE TABLE IF NOT EXISTS generated_cvs (
+    id                 TEXT PRIMARY KEY,
+    user_id            TEXT NOT NULL DEFAULT 'local',
+    job_id             TEXT NOT NULL,
+    application_id     TEXT NOT NULL DEFAULT '',
+    company            TEXT NOT NULL DEFAULT '',
+    job_title          TEXT NOT NULL DEFAULT '',
+    language           TEXT NOT NULL DEFAULT 'tr',
+    status             TEXT NOT NULL DEFAULT 'generated',
+    pdf_path           TEXT NOT NULL DEFAULT '',
+    error              TEXT NOT NULL DEFAULT '',
+    source_fingerprint TEXT NOT NULL DEFAULT '',
+    base_cv_updated_at TEXT NOT NULL DEFAULT '',
+    base_cv_fingerprint TEXT NOT NULL DEFAULT '',
+    created_at         TEXT NOT NULL DEFAULT '',
+    updated_at         TEXT NOT NULL DEFAULT ''
+);
+-- Aynı ilan + dil için tek kayıt: yeniden üretim kaydı günceller, çoğaltmaz.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_generated_cvs_job_lang ON generated_cvs(user_id, job_id, language);
 """
 
 #: Eski veritabanlarına sonradan eklenen sütunlar: (tablo, sütun, tanım).
@@ -174,6 +196,7 @@ _MIGRATIONS = (
     ("scrape_runs", "notes", "TEXT NOT NULL DEFAULT '[]'"),
     ("job_analyses", "job_hash", "TEXT NOT NULL DEFAULT ''"),
     ("base_cv", "activities", "TEXT NOT NULL DEFAULT '[]'"),
+    ("generated_cvs", "base_cv_fingerprint", "TEXT NOT NULL DEFAULT ''"),
 )
 
 _JSON_FIELDS = {
@@ -625,6 +648,36 @@ class Storage:
         else:
             rows = self._select("tailored_applications", order="updated_at DESC, rowid DESC")
         return [TailoredApplication(**row) for row in rows]
+
+    # ------------------------------------------------------------------- #
+    # generated_cvs
+    # ------------------------------------------------------------------- #
+    def upsert_generated_cv(self, record: GeneratedCV) -> GeneratedCV:
+        if self._select("generated_cvs", "id = ?", (record.id,)):
+            payload = record.model_dump()
+            payload["updated_at"] = record.updated_at or utc_now()
+            self._update("generated_cvs", payload)
+        else:
+            self._insert("generated_cvs", record.model_dump())
+        return record
+
+    def get_generated_cv(self, record_id: str) -> Optional[GeneratedCV]:
+        rows = self._select("generated_cvs", "id = ?", (record_id,))
+        return GeneratedCV(**rows[0]) if rows else None
+
+    def find_generated_cv(self, job_id: str, language: str, user_id: str = "local") -> Optional[GeneratedCV]:
+        rows = self._select(
+            "generated_cvs", "user_id = ? AND job_id = ? AND language = ?", (user_id, job_id, language)
+        )
+        return GeneratedCV(**rows[0]) if rows else None
+
+    def list_generated_cvs(self, user_id: str = "local") -> List[GeneratedCV]:
+        rows = self._select("generated_cvs", "user_id = ?", (user_id,), order="updated_at DESC, rowid DESC")
+        return [GeneratedCV(**row) for row in rows]
+
+    def delete_generated_cv(self, record_id: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM generated_cvs WHERE id = ?", (record_id,))
 
     # ------------------------------------------------------------------- #
     # dispatch_logs

@@ -291,6 +291,55 @@ class ApplicationUpdate(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
+# generated_cvs — ilana özel CV'lerin PDF kayıtları
+# --------------------------------------------------------------------------- #
+CvLanguage = Literal["tr", "en"]
+GeneratedCvStatus = Literal["generated", "updated", "failed"]
+
+
+class GeneratedCV(BaseModel):
+    id: str = Field(default_factory=lambda: new_id("gcv_"))
+    user_id: str = "local"
+    job_id: str
+    application_id: str = ""
+    company: str = ""
+    job_title: str = ""
+    language: CvLanguage = "tr"
+    status: GeneratedCvStatus = "generated"
+    #: Veri klasörüne göreli yol (ör. ``generated_cvs/gcv_x.pdf``); başarısızsa boş.
+    pdf_path: str = ""
+    error: str = ""
+    source_fingerprint: str = ""
+    base_cv_updated_at: str = ""
+    #: Ana CV içeriğinin özeti: değişince "profil değişti" uyarısı gösterilir.
+    base_cv_fingerprint: str = ""
+    created_at: str = Field(default_factory=utc_now)
+    updated_at: str = Field(default_factory=utc_now)
+
+
+class GeneratedCVView(GeneratedCV):
+    file_name: str = ""
+    file_size: int = 0
+    file_available: bool = False
+    #: Ana CV bu PDF üretildikten sonra güncellendi (yeniden üretim önerilir).
+    profile_changed: bool = False
+    #: Stüdyoda CV metni bu PDF'ten sonra düzenlendi.
+    content_changed: bool = False
+    job_exists: bool = True
+
+
+class GenerateCvRequest(BaseModel):
+    job_id: str
+    language: Literal["auto", "tr", "en"] = "auto"
+    #: True: ilana özel içerik güncel Ana CV'den yeniden üretilir (Stüdyo düzenlemeleri kaybolur).
+    retailor: bool = False
+
+
+class RegenerateCvRequest(BaseModel):
+    retailor: bool = True
+
+
+# --------------------------------------------------------------------------- #
 # 5) dispatch_logs
 # --------------------------------------------------------------------------- #
 class DispatchLog(BaseModel):

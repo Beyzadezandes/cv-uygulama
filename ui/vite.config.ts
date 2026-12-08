@@ -22,6 +22,7 @@ const API_PATHS = [
   '/selections',
   '/auto-collect',
   '/email-digest',
+  '/generated-cvs',
 ]
 
 export default defineConfig({

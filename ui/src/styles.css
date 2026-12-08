@@ -1364,3 +1364,141 @@ textarea {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+/* --- Üretilen CV'lerim -------------------------------------------------- */
+.gcv .btn svg,
+.gcv .link-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.gcv a.btn {
+  text-decoration: none;
+}
+.gcv-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 200px auto;
+  gap: 14px;
+  align-items: end;
+}
+.gcv-generate {
+  height: 40px;
+  white-space: nowrap;
+}
+.gcv-table-wrap {
+  overflow-x: auto;
+}
+.gcv-table td {
+  vertical-align: middle;
+}
+.gcv-table td:first-child {
+  min-width: 220px;
+  max-width: 380px;
+}
+.gcv-actions-col {
+  text-align: right !important;
+}
+.gcv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+.gcv-delete:hover:not(:disabled) {
+  color: var(--danger);
+}
+.gcv-warn {
+  color: var(--warning);
+  margin-top: 4px;
+}
+.gcv-error {
+  color: var(--danger);
+  margin-top: 4px;
+}
+.link-btn {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+.link-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.gcv-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(8, 6, 16, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.gcv-modal-box {
+  width: min(960px, 100%);
+  height: min(92vh, 1200px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45);
+}
+.gcv-modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.gcv-frame {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: #525659;
+}
+@media (max-width: 900px) {
+  .gcv-form {
+    grid-template-columns: 1fr;
+  }
+  .gcv-table thead {
+    display: none;
+  }
+  .gcv-table,
+  .gcv-table tbody,
+  .gcv-table tr,
+  .gcv-table td {
+    display: block;
+    width: 100%;
+  }
+  .gcv-table tr {
+    border-bottom: 1px solid var(--border);
+    padding: 8px 0;
+  }
+  .gcv-table td {
+    border: 0;
+    padding: 4px 14px;
+    max-width: none !important;
+  }
+  .gcv-table td[data-label]:not(:first-child)::before {
+    content: attr(data-label) ': ';
+    color: var(--muted, #8a83a3);
+    font-size: 11.5px;
+  }
+  .gcv-actions {
+    justify-content: flex-start;
+    margin-top: 4px;
+  }
+  .gcv-modal {
+    padding: 0;
+  }
+  .gcv-modal-box {
+    height: 100vh;
+    border-radius: 0;
+  }
+}

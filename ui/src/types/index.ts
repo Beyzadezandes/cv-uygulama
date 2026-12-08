@@ -252,6 +252,31 @@ export interface ApplicationView extends TailoredApplication {
   match_score: number | null
 }
 
+export type CvLanguage = 'tr' | 'en'
+export type GeneratedCvStatus = 'generated' | 'updated' | 'failed'
+
+/** İlana özel CV'nin PDF kaydı (Üretilen CV'lerim). */
+export interface GeneratedCV {
+  id: string
+  user_id: string
+  job_id: string
+  application_id: string
+  company: string
+  job_title: string
+  language: CvLanguage
+  status: GeneratedCvStatus
+  pdf_path: string
+  error: string
+  created_at: string
+  updated_at: string
+  file_name: string
+  file_size: number
+  file_available: boolean
+  profile_changed: boolean
+  content_changed: boolean
+  job_exists: boolean
+}
+
 export interface DispatchLog {
   id: string
   application_id: string

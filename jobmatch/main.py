@@ -29,6 +29,7 @@ from jobmatch.api.routers import (
     automation,
     base_cv,
     digest,
+    generated_cvs,
     jobs,
     logs,
     system,
@@ -90,6 +91,7 @@ def create_app() -> FastAPI:
             {"name": "automation", "description": "Otomatik ilan toplama ve CV'ye uygunluğa göre seçim"},
             {"name": "analysis", "description": "CrowdAI eşleştirme analizi"},
             {"name": "tailoring", "description": "İlana özel ATS CV ve kapak yazısı"},
+            {"name": "generated-cvs", "description": "Üretilen CV'lerim: ilana özel CV PDF'leri"},
             {"name": "approval", "description": "Onay ve ilan bağlantısından başvuru"},
             {"name": "email-digest", "description": "CV'ye uygun ilanların günlük e-posta özeti (kendi adresinize)"},
             {"name": "logs", "description": "Aktarım ve scraper logları"},
@@ -115,6 +117,7 @@ def create_app() -> FastAPI:
     app.include_router(system.router)
     app.include_router(automation.router)
     app.include_router(digest.router)
+    app.include_router(generated_cvs.router)
 
     @app.get("/api", include_in_schema=False)
     def api_root() -> Dict[str, Any]:

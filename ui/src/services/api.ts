@@ -12,7 +12,9 @@ import type {
   AutoCollectConfig,
   AutoCollectStatus,
   BaseCV,
+  CvLanguage,
   DispatchLogView,
+  GeneratedCV,
   DispatchPackage,
   EmailDigestConfig,
   EmailDigestPreview,
@@ -136,6 +138,21 @@ export const api = {
   // --- Analiz --------------------------------------------------------- //
   analyze: (payload: { job_ids?: string[]; all_new?: boolean; all?: boolean; limit?: number; provider?: string }) =>
     request<AnalyzeResponse>('/analyze', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // --- Üretilen CV'lerim (PDF) ----------------------------------------- //
+  listGeneratedCvs: () => request<GeneratedCV[]>('/generated-cvs'),
+  generateCv: (payload: { job_id: string; language?: 'auto' | CvLanguage; retailor?: boolean }) =>
+    request<GeneratedCV>('/generated-cvs', { method: 'POST', body: JSON.stringify(payload) }),
+  regenerateCv: (id: string, retailor: boolean) =>
+    request<GeneratedCV>(`/generated-cvs/${encodeURIComponent(id)}/regenerate`, {
+      method: 'POST',
+      body: JSON.stringify({ retailor }),
+    }),
+  deleteGeneratedCv: (id: string) =>
+    request<{ ok: boolean; message: string }>(`/generated-cvs/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** Önizleme (inline) veya indirme (attachment) adresi; tarayıcı doğrudan açar. */
+  generatedCvPdfUrl: (cv: GeneratedCV, download = false) =>
+    `${API_BASE}/generated-cvs/${encodeURIComponent(cv.id)}/pdf?download=${download}&v=${encodeURIComponent(cv.updated_at)}`,
 
   // --- İlana özel içerik ---------------------------------------------- //
   tailor: (payload: { job_id: string; provider?: string; regenerate?: boolean }) =>
