@@ -42,3 +42,38 @@
 - **Raporlama:** çalışma geçmişinde "Güncellenen" sütunu ve notlar; `GET /sources` artık kaynak başına ilan sayısı, son çekim zamanı ve asgari aralığı döndürür.
 - Yeni testler: `tests/test_realtime.py` (11 test).
 
+## Dördüncü tur (proje düzeni, arayüz, CV dosyaları ve PDF)
+
+### Proje yapısı
+- Backend `jobmatch/` paketinde toplandı: `api/` (router'lar), `core/` (ayar, model, depolama), `cv/`, `sources/`, `automation/`, `integrations/`. Kullanılmayan dosyalar silindi.
+- Başlatma: `baslat.bat` → `scripts/baslat.ps1`; ya da `python -m jobmatch`.
+- README'ye Windows kurulum rehberi eklendi.
+
+### Kaynaklar ve proxy
+- HTML kaynağı yanıt vermezse 1 saat beklenir (`html-down`), engelleyenler 6 saat.
+- `AUTO_COLLECT_QUERY` terimleri CV'den türetilen aramalara eklenir (en fazla 6 arama).
+- Proxy parolası API yanıtlarında da maskelenir (sağlık kontrolü dahil).
+
+### Arayüz
+- Koyu mor varsayılan tema + açık tema (sağ üst düğme).
+- **Genel Bakış** paneli: istatistik kartları, son 7 günün ilan grafiği, en uygun fırsatlar, etkinlikler — yalnızca gerçek veriyle.
+- İkonlu, gruplu kenar çubuğu (Genel / Başvuru / Ayarlar); üst çubukta ilan araması; mobilde açılır menü.
+- Ekran adları: İlanlar, Referans Ana CV, CV & Kapak Yazısı, Üretilen CV'lerim, Onay ve Başvuru, Otomasyon & E-posta, Proxy & Kaynaklar.
+
+### CV dosyası yükleme
+- **TXT okunamıyordu:** dosya yalnızca UTF-8 olarak açılıyordu. Not Defteri'nin BOM'lu UTF-8, "Unicode" (UTF-16) ve ANSI (Windows-1254) kayıtlarında ad, deneyim ve eğitim boş kalıyor ya da hiçbir şey okunmuyordu. Kodlama artık otomatik tanınıyor, satır sonları düzeltiliyor (MD ve JSON dahil).
+- **Word:** üst/alt bilgi, içerik denetimleri (`w:sdt`) ve metin kutuları okunmuyordu; artık okunuyor. Metin kutusunun yedek kopyası atlanıyor; alt bilgideki iletişim bilgisi algılanıyor.
+- **PDF:** açma parolası olmayan şifreli PDF'ler açılıyor; parola korumalı PDF'te açık hata mesajı.
+- **Yeni biçimler (ek bağımlılık olmadan):** ODT, RTF ve RTF içerikli `.doc`.
+- **Kariyer Kapısı "Kariyer Özeti":** içerik tek alana/yanlış alanlara dağılıyordu. Ayrı okuyucu (`cv/kariyer_ozeti.py`) eklendi: öğrenim, deneyim (ardışık bordro dönemleri birleşir, "-" kayıtlar atlanır), program bilgileri → beceriler, proje ve seminer tabloları. Ücret talebi ve "Diğer Bilgiler" hiçbir alana taşınmaz. Diğer CV'ler etkilenmez.
+
+### Üretilen CV'lerim (PDF)
+- Yeni ekran ve `generated_cvs` tablosu: ilana özel CV'ler gerçek PDF olarak üretilir, önizlenir, indirilir, yeniden üretilir ve silinir.
+- PDF: fpdf2 ile ATS uyumlu tek sütun düzen, gömülü Unicode yazı tipi (Türkçe karakterler), TR/EN bölüm başlıkları. İçerik mevcut ilana özel üretimden gelir; bilgi eklenmez.
+- Dosya adı `CV_SirketAdi_IlanBasligi_YYYY-AA-GG.pdf`; PDF'ler `data/generated_cvs/` klasöründe kalıcı. Aynı ilan + dil için tek kayıt.
+- Dosya yolu doğrulaması (klasör dışına çıkılamaz); yazı tipi yoksa kayıt "Başarısız" ve hata mesajıyla görünür; kayıp dosya indirmede yeniden oluşturulur.
+- Ana CV veya CV metni değişince yeniden üretim uyarısı. Silme Ana CV'ye ve başvuruya dokunmaz.
+- Yeni bağımlılık: `fpdf2` (`requirements.txt`).
+
+### Testler
+- `tests/test_cv_file_formats.py`, `tests/test_kariyer_ozeti.py`, `tests/test_generated_cvs.py` (sentetik veri). Toplam 245 test.

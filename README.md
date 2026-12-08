@@ -2,8 +2,8 @@
 
 Jooble (Türkiye dâhil), Remotive, Arbeitnow, RemoteOK API'lerinden ve Kariyer.net, İŞKUR, Kariyer Kapısı, İşin Olsun sayfalarından (LinkedIn isteğe bağlı) ilan toplayan;
 CrowdAI ile eşleştirme analizi yapan; **değişmez Referans Ana CV** temelinde ilana özel
-ATS uyumlu özgeçmiş ve kapak yazısı üreten; dış gönderimi yalnızca **insan onayı** sonrası
-gerçekleştiren uçtan uca otomasyon mimarisi.
+ATS uyumlu özgeçmiş ve kapak yazısı üreten, bu özgeçmişleri **indirilebilir PDF** olarak
+saklayan; dış gönderimi yalnızca **insan onayı** sonrası gerçekleştiren uçtan uca otomasyon mimarisi.
 
 ```
 ┌──────────────┐   ┌───────────────┐   ┌──────────────────┐   ┌──────────────────┐
@@ -11,9 +11,13 @@ gerçekleştiren uçtan uca otomasyon mimarisi.
 │ proxy+jitter │   │ CrowdAI/yerel │   │ ATS CV + kapak   │   │  onay + aktarım  │
 │ backoff+dedup│   │ match_score   │   │ grounding_audit  │   │  /docs, /logs    │
 └──────────────┘   │ gap_skills    │   └──────────────────┘   └──────────────────┘
-                   └───────────────┘            ▲
-                                             │
-                              Referans Ana CV (değişmez referans)
+                   └───────────────┘            ▲     │
+                                                │     ▼
+                    Referans Ana CV (değişmez) ─┘ ┌──────────────────┐
+                                                  │ cv/pdf_export    │
+                                                  │ Üretilen CV'lerim│
+                                                  │ PDF + önizleme   │
+                                                  └──────────────────┘
 
    ┌───────────────┐   ┌────────────────────────────────────────────────────────┐
    │ collector     │──▶│ selection     (selected / review / rejected)          │
@@ -88,8 +92,9 @@ Yalnızca backend'i başlatmak için: `.\baslat.bat -SadeceApi`. Kapatmak için 
 | `AUTO_COLLECT_QUERY` | CV'den türetilen aramalara eklenecek terimler, ör. `bilişim` | Hayır |
 | `EMAIL_MODE`, `SMTP_*` | Günlük ilan özeti e-postası (aşağıya bakın) | Hayır |
 | `CROWDAI_API_KEY` | Yapay zekâ destekli analiz; boşsa yerel analiz motoru kullanılır | Hayır |
+| `CV_PDF_FONT`, `CV_PDF_FONT_BOLD` | PDF için Türkçe karakterli `.ttf` yazı tipi; boşsa sistemde otomatik aranır (Windows'ta Arial) | Hayır |
 
-Proxy'leri arayüzdeki **Proxy & Scraper Ayarları** ekranından da ekleyebilirsiniz; orada eklenenler veritabanında
+Proxy'leri arayüzdeki **Proxy & Kaynaklar** ekranından da ekleyebilirsiniz; orada eklenenler veritabanında
 saklanır. Proxy yalnızca **sizin** tanımladığınız adreslerle kullanılır.
 
 **E-posta özeti (Gmail):** Google hesabınızda 2 adımlı doğrulamayı açın ve
@@ -105,22 +110,83 @@ SMTP_PASSWORD=uygulama-sifresi
 SMTP_FROM=adresiniz@gmail.com
 ```
 
-Ardından **Otomatik Toplama & AI Seçim** ekranındaki **Günlük ilan özeti e-postası** kartında alıcı adresini ve gönderim saatini
+Ardından **Otomasyon & E-posta** ekranındaki **Günlük ilan özeti e-postası** kartında alıcı adresini ve gönderim saatini
 (İstanbul saati) girip özeti etkinleştirin. `EMAIL_MODE=outbox` iken e-posta gönderilmez,
 yalnızca uygulama içinde saklanır.
 
 ### 5. İlk kullanım
 
-1. Arayüzde **Referans Ana CV** ekranından kendi CV'nizi **PDF veya Word** olarak yükleyin (Türkçe ve
-   İngilizce CV'ler ayrıştırılır). Ayrıştırılan bölümleri kontrol edip kaydedin. Demo CV
+Arayüzün sol menüsü üç gruptan oluşur:
+
+| Grup | Ekran | Ne yapılır |
+|---|---|---|
+| Genel | **Genel Bakış** | İlan sayısı, CV'ye uygun ilanlar, ortalama uyum puanı, son 7 günün grafiği, en uygun fırsatlar |
+| Genel | **İlanlar** | Kaynak filtreleri, uyum skoru, ilan detayı; üst çubuktaki arama bu ekranı açar |
+| Başvuru | **Referans Ana CV** | CV dosyası yükleme, ayrıştırılan bölümleri kontrol edip kaydetme |
+| Başvuru | **CV & Kapak Yazısı** | İlana özel CV ve kapak yazısı üretimi ve düzenlemesi |
+| Başvuru | **Üretilen CV'lerim** | İlana özel CV'lerin PDF'i: oluşturma, önizleme, indirme, yeniden üretme, silme |
+| Başvuru | **Onay ve Başvuru** | İnsan onayı ve ilanın kendi bağlantısından başvuru |
+| Ayarlar | **Otomasyon & E-posta** | Otomatik toplama zamanlayıcısı, AI seçim, günlük e-posta özeti |
+| Ayarlar | **Proxy & Kaynaklar** | Proxy havuzu, kaynak durumları, loglar |
+
+Sağ üstteki düğmeyle koyu (varsayılan) ve açık tema arasında geçiş yapılır.
+
+1. **Referans Ana CV** ekranından kendi CV'nizi yükleyin. PDF, Word (.docx), ODT, RTF ve TXT
+   desteklenir; Türkçe ve İngilizce CV'ler ayrıştırılır (ayrıntı: "Desteklenen CV dosyaları").
+   Ayrıştırılan bölümleri kontrol edip **kaydedin**; yükleme tek başına kaydetmez. Demo CV
    varken analiz demo bilgilere göre yapılır.
 2. Otomatik toplama açılıştan birkaç saniye sonra ilk turu çalıştırır, sonra her
    `AUTO_COLLECT_INTERVAL_MINUTES` dakikada (varsayılan 15) tekrarlar. Arama terimleri CV'nizdeki
    son unvan ve ilk iki beceriden türetilir; `AUTO_COLLECT_QUERY` terimleri bunlara eklenir.
 3. Her tur: çek → tekilleştir → analiz et → **seçildi / inceleme / elendi**. Sonuçları
-   **İlan Akışı ve Analiz** ve **Otomatik Toplama & AI Seçim** ekranlarında görürsünüz.
-4. Beğendiğiniz ilan için **Dinamik CV & Kapak Yazısı Stüdyosu**nda ilana özel CV ve ön yazı
-   üretin; Ana CV değişmez. Başvuru, **Onay ve Başvuru** ekranında **onayınızdan sonra** ilanın kendi bağlantısı üzerinden yapılır.
+   **Genel Bakış**, **İlanlar** ve **Otomasyon & E-posta** ekranlarında görürsünüz.
+4. Beğendiğiniz ilan için **CV & Kapak Yazısı** ekranında ilana özel CV ve ön yazı üretin;
+   Ana CV değişmez.
+5. **Üretilen CV'lerim** ekranında ilanı ve dili seçip **PDF oluştur**'a basın; PDF'i önizleyip
+   bilgisayarınıza indirin (ayrıntı: "Üretilen CV'lerim (PDF)").
+6. Başvuru, **Onay ve Başvuru** ekranında **onayınızdan sonra** ilanın kendi bağlantısı üzerinden yapılır.
+
+### Desteklenen CV dosyaları
+
+| Biçim | Ayrıntı |
+|---|---|
+| PDF | Metin tabanlı PDF'ler. Yalnızca kopyalama/yazdırma kısıtlı (açma parolası olmayan) PDF'ler de açılır; parola korumalı PDF'te açık bir hata mesajı çıkar. Taranmış (görüntü) PDF'ten metin çıkarılamaz |
+| Word (.docx) | Gövde, tablolar, **üst/alt bilgi**, içerik denetimleri (şablon alanları) ve **metin kutuları** okunur. Alt bilgideki iletişim bilgileri de algılanır |
+| ODT | LibreOffice / Google Dokümanlar belgeleri |
+| RTF | Türkçe karakterler dahil; `.doc` uzantısıyla kaydedilmiş RTF dosyaları da okunur |
+| TXT / MD | Kodlama otomatik tanınır: UTF-8 (BOM'lu/BOM'suz), Not Defteri "Unicode" (UTF-16) ve ANSI (Türkçe Windows-1254); Windows satır sonları düzeltilir |
+| Kariyer Kapısı "Kariyer Özeti" | kariyerkapisi.gov.tr'den indirilen özet dosyası (TXT) ayrıca tanınır: öğrenim, deneyim (bordro dönemleri tek deneyimde birleşir), program bilgileri → beceriler, projeler, seminer/eğitimler → sertifikalar. Bu dosyada ad, e-posta ve telefon **bulunmaz**; kimlik alanlarını elle doldurun. Ücret talebi ve "Diğer Bilgiler" hiçbir alana taşınmaz |
+| Eski Word (.doc) | Desteklenmez; Word'de **Farklı Kaydet → .docx** ile dönüştürün |
+
+En fazla dosya boyutu 10 MB'tır.
+
+### Üretilen CV'lerim (PDF)
+
+Her ilan için Ana CV'nizden uyarlanan özgeçmiş, gerçek bir PDF dosyası olarak üretilir ve saklanır.
+
+* **İçerik:** mevcut ilana özel üretim kullanılır; Ana CV'nizdeki bilgiler ilana göre sıralanır ve
+  öne çıkarılır, deneyim / beceri / sertifika **eklenmez**. PDF, **CV & Kapak Yazısı** ekranındaki
+  metinden oluşur; orada yaptığınız düzenlemeler PDF'e yansır. Seçilen ilan için uyarlanmış içerik
+  yoksa Ana CV'den otomatik hazırlanır.
+* **Düzen:** ATS uyumlu tek sütun; tablo ve görsel yok. Sistemdeki Unicode yazı tipi (Windows'ta
+  Arial) PDF'e gömülür, böylece Türkçe karakterler (ç, ğ, ı, İ, ö, ş, ü) her bilgisayarda doğru görünür.
+  Bölümler: kişisel bilgiler, profesyonel özet, iş deneyimi, projeler, eğitim, teknik yetkinlikler,
+  sertifikalar, diller, gönüllülük ve etkinlikler.
+* **Dil:** *Otomatik* ilan metninin diline göre seçer. **İngilizce**'de bölüm başlıkları ve kalıplar
+  İngilizce olur ("WORK EXPERIENCE", "Present"); içerik metni Ana CV'nizdeki dilde kalır, çeviri yapılmaz.
+* **Liste:** ilan başlığı, şirket, oluşturma tarihi, dil, durum (**Oluşturuldu / Güncellendi / Başarısız**),
+  dosya adı ve boyutu. Her satırda **Önizle**, **PDF indir**, **Yeniden üret** ve **Sil** düğmeleri vardır.
+* **Dosya adı:** `CV_SirketAdi_IlanBasligi_YYYY-AA-GG.pdf` — Türkçe karakterler ve özel işaretler
+  Windows/macOS/Linux için güvenli hale getirilir.
+* **Saklama:** PDF'ler `data/generated_cvs/` klasöründe tutulur (git'e girmez) ve yeniden başlatmada
+  korunur. Aynı ilan ve dil için tek kayıt tutulur; yeniden üretim kaydı günceller, çoğaltmaz.
+  Dosya kaybolmuşsa indirme sırasında yeniden oluşturulur.
+* **Uyarılar:** Ana CV bu PDF'ten sonra değişirse "yeniden üretebilirsiniz" uyarısı, CV metni
+  düzenlenirse **PDF'i güncelle** bağlantısı çıkar.
+* **Yeniden üret:** CV'yi güncel Ana CV'den baştan uyarlar; o ilan için **CV & Kapak Yazısı**
+  ekranında yaptığınız elle düzenlemeler silinir (düğme önce onay ister).
+* **Sil:** yalnızca PDF'i ve kaydını siler; Referans Ana CV ve başvuru kaydı korunur.
+* Uygulamada oturum açma olmadığı için kayıtların kullanıcı kimliği `local`'dır.
 
 ### Sorun giderme
 
@@ -130,8 +196,12 @@ yalnızca uygulama içinde saklanır.
 | "running scripts is disabled" | `.ps1` yerine `.\baslat.bat` kullanın (betiği yalnızca o çalıştırma için izinli başlatır) |
 | `8000` veya `5173` portu kullanımda | Önceki pencerede uygulama hâlâ açık; o pencerede `Ctrl+C` yapın |
 | Arayüz açılıyor ama veri yok | Backend penceresinin açık olduğundan emin olun (http://127.0.0.1:8000/health) |
-| Bir kaynaktan ilan gelmiyor | **Otomatik Toplama & AI Seçim** ekranındaki notlara bakın: kaynaklar asgari istek aralığına uyar, engelleyen siteler 6 saat, yanıt vermeyenler 1 saat beklenir |
+| Bir kaynaktan ilan gelmiyor | **Otomasyon & E-posta** ekranındaki notlara bakın: kaynaklar asgari istek aralığına uyar, engelleyen siteler 6 saat, yanıt vermeyenler 1 saat beklenir |
 | Jooble 0 ilan | `.env` içinde `JOOBLE_API_KEY` dolu mu kontrol edin |
+| CV yüklendi ama alanlar boş veya karışık | Dosyayı kaydettiğiniz biçimi kontrol edin (yukarıdaki tablo). Kariyer Kapısı Kariyer Özeti'nde kimlik bilgileri yoktur; elle doldurun. Taranmış PDF yerine Word veya metin tabanlı PDF yükleyin |
+| "Eski Word (.doc) biçimi desteklenmiyor" | Word'de **Farklı Kaydet → Word Belgesi (.docx)** ile kaydedip yeniden yükleyin |
+| Üretilen CV "Başarısız" | Hata metni satırda görünür. "Yazı tipi bulunamadı" ise `.env` içine `CV_PDF_FONT=C:\yol\yazi-tipi.ttf` (Türkçe karakterli bir .ttf) ekleyin |
+| PDF önizleme açılmıyor | Backend'i yeniden başlattıysanız sayfayı yenileyin; **PDF indir** ile dosyayı doğrudan açabilirsiniz |
 
 Testleri çalıştırmak için: `.\.venv\Scripts\python.exe -m pytest -q`
 
@@ -193,19 +263,21 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 
 | Varlık | Alanlar |
 |---|---|
-| `base_cv` | `id, full_name, contact_info, summary, education, experience, projects, skills, certifications, languages, updated_at` |
+| `base_cv` | `id, full_name, contact_info, summary, education, experience, projects, skills, certifications, languages, activities, updated_at` |
 | `job_postings` | `id, source, external_id, title, company, location, employment_type, description, apply_url, content_hash, status, created_at` |
 | `job_analyses` | `id, job_id, match_score, matched_skills, gap_skills, fit_summary, recommended_action, created_at` |
 | `job_selections` | `id, job_id, verdict, match_score, rank, reasons, matched_skills, gap_skills, provider, model, created_at` |
 | `scrape_runs` | `id, started_at, finished_at, mode, sources, query, requested, fetched, inserted, duplicates, errors, status, trigger, analyzed, selected` |
 | `tailored_applications` | `id, job_id, tailored_cv_text, tailored_cv_structured, cover_letter, grounding_audit, approval_status, approved_at` |
 | `dispatch_logs` | `id, application_id, channel, recipient_or_endpoint, delivery_status, response_payload, dispatched_at` |
+| `generated_cvs` | `id, user_id, job_id, application_id, company, job_title, language, status, pdf_path, error, source_fingerprint, base_cv_fingerprint, created_at, updated_at` — (`user_id`, `job_id`, `language`) tekildir |
 
 `status` değerleri: `new | analyzed | tailored | approved | submitted | skipped | error`
 `recommended_action`: `strong_apply | tailor_and_review | skip`
 `approval_status`: `pending | approved | rejected`
 `channel`: `email | ats_api | manual_portal` · `delivery_status`: `queued | sent | failed`
 `verdict`: `selected | review | rejected` · `trigger`: `manual | auto | selection`
+`generated_cvs.status`: `generated | updated | failed` · `language`: `tr | en`
 
 ## API uçları
 
@@ -221,6 +293,12 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 | `POST /approve-dispatch` | Onay doğrulaması ve e-posta / ATS / manuel portal aktarımı |
 | `GET /logs` | Aktarım logları · `GET /logs/scraper` scraper logları |
 | `GET /base-cv` · `PUT /base-cv` | Referans Ana CV okuma / güncelleme |
+| `POST /base-cv/upload` | CV dosyasını (PDF, DOCX, ODT, RTF, TXT/MD) okuyup ayrıştırır; **kaydetmez** |
+| `GET /generated-cvs` | Üretilen CV'lerin listesi (dosya adı, boyut, "profil değişti" uyarıları dahil) |
+| `POST /generated-cvs` | `{job_id, language: auto/tr/en, retailor}` ile ilana özel CV'yi PDF olarak üretir veya günceller |
+| `POST /generated-cvs/{id}/regenerate` | `retailor=true`: güncel Ana CV'den yeniden uyarlar · `false`: mevcut metinle PDF'i yeniler |
+| `GET /generated-cvs/{id}/pdf` | PDF'i önizleme için (`download=false`, inline) veya indirme için (`download=true`) döndürür |
+| `DELETE /generated-cvs/{id}` | Yalnızca PDF'i ve kaydını siler |
 | `GET /jobs` · `GET /jobs/{id}` | İlan listesi ve detayı |
 | `GET /proxy` · `GET /proxy/stats` | Proxy havuzu durumu ve toplu istatistik |
 | `POST /proxy` · `DELETE /proxy/{url}` | Havuza proxy ekleme / çıkarma (panelden yönetim) |
@@ -257,7 +335,7 @@ etkinse kendiliğinden devam eder, kapanırken durur.
 
 | Yetenek | Nerede |
 |---|---|
-| Kaynak / sorgu / limit / periyot ayarları | `PUT /auto-collect` · panel "Otomatik Toplama & AI Seçim" sekmesi |
+| Kaynak / sorgu / limit / periyot ayarları | `PUT /auto-collect` · panel "Otomasyon & E-posta" ekranı |
 | Canlı çekim açık-kapalı | `AutoCollectConfig.live` — **canlı çekim için `SCRAPER_LIVE_ENABLED=true` da gerekir**; ortam anahtarı kapalıyken yalnızca kayıtlı ilanlar işlenir |
 | Analiz ve seçim açık-kapalı | `AutoCollectConfig.analyze` / `.select` |
 | Elle tetikleme | `POST /auto-collect/run` · panel "Şimdi Çalıştır" |
@@ -324,7 +402,7 @@ Webshare hesabındaki proxy listesi sisteme iki kanaldan bağlanabilir:
    listenin tamamına tek bir giriş noktası olarak hizmet eder. Alternatif portlar:
    `1080`, `3128` veya `9999-29999` arası.
 
-2. **Panel.** "Proxy & Scraper Ayarları → Proxy ekle" kutusuna tam adres yazılır
+2. **Panel.** "Proxy & Kaynaklar → Proxy ekle" kutusuna tam adres yazılır
    (`http://kullanici:parola@p.webshare.io:80`); adres `app_settings` tablosunda saklanır ve
    yeniden başlatmada korunur.
 
@@ -356,11 +434,13 @@ Webshare hesabındaki proxy listesi sisteme iki kanaldan bağlanabilir:
 .venv/bin/python -m pytest        # Windows: .\.venv\Scripts\python.exe -m pytest
 ```
 
-200+ test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
+245 test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
 denetimi, Ana CV bütünlüğü, grounding kayıtları, proxy havuzu (normalizasyon, rotasyon
 stratejileri, doğrulama, kalıcılık, IP sızıntısı koruması), otomatik toplama yaşam döngüsü ve
-seçim mantığı (eşik kovaları, uydurma koruması, `skipped` işaretleme), içerik tekilleştirme ve
-uçtan uca API + onay akışı.
+seçim mantığı (eşik kovaları, uydurma koruması, `skipped` işaretleme), içerik tekilleştirme,
+uçtan uca API + onay akışı, CV dosya biçimleri (TXT kodlamaları, Word şablon öğeleri, ODT, RTF,
+şifreli PDF), Kariyer Kapısı Kariyer Özeti ve PDF üretimi (Türkçe karakter, önizleme/indirme,
+yeniden başlatma sonrası erişim, yol güvenliği, silme). Testlerde yalnızca sentetik veri kullanılır.
 
 ## Klasör düzeni
 
@@ -375,17 +455,20 @@ cv-uygulama/
 │   ├── api/
 │   │   ├── dependencies.py    Paylaşılan depo, scraper, toplayıcı, özet zamanlayıcısı
 │   │   └── routers/           jobs, analysis, automation, tailoring, approval,
-│   │                          digest, logs, base_cv, system
+│   │                          digest, logs, base_cv, generated_cvs, system
 │   ├── core/
 │   │   ├── config.py          Ortam değişkeni ayarları (.env)
 │   │   ├── models.py          Pydantic sözleşmesi (varlıklar + istek/yanıt gövdeleri)
 │   │   ├── storage.py         SQLite depolama katmanı
 │   │   └── utils.py           Metin/zaman/özet yardımcıları
 │   ├── cv/
-│   │   ├── parser.py          PDF/Word/metin CV ayrıştırma (Türkçe + İngilizce)
+│   │   ├── parser.py          PDF/Word/ODT/RTF/metin CV ayrıştırma (Türkçe + İngilizce)
+│   │   ├── kariyer_ozeti.py   Kariyer Kapısı "Kariyer Özeti" dökümü okuyucusu
 │   │   ├── skills.py          Beceri taksonomisi ve eş anlamlılar
 │   │   ├── analyzer.py        Eşleştirme analizi: match_score, matched/gap skills
-│   │   └── tailoring.py       İlana özel ATS CV + kapak yazısı + grounding denetimi
+│   │   ├── tailoring.py       İlana özel ATS CV + kapak yazısı + grounding denetimi
+│   │   ├── pdf_export.py      ATS uyumlu PDF çıktısı (fpdf2, gömülü Unicode yazı tipi)
+│   │   └── generated_cvs.py   Üretilen CV'ler: üretim, saklama, güvenli dosya yolu, silme
 │   ├── sources/
 │   │   ├── scraper.py         Çekim servisi: proxy, jitter, backoff, istek aralıkları, dedup
 │   │   ├── html_sources.py    HTML kaynak adaptörleri (Kariyer.net, İŞKUR, İşin Olsun)
@@ -400,10 +483,11 @@ cv-uygulama/
 │   └── integrations/
 │       └── crowdai.py         OpenAI uyumlu CrowdAI istemcisi
 ├── ui/                        React + TypeScript arayüz (Vite)
-│   └── src/                   App, components/, services/api.ts, types/
+│   └── src/                   App, components/ (Dashboard, JobFeed, ReferenceCv, Studio,
+│                              GeneratedCvs, Approval, Automation, ProxySettings), services/api.ts, types/
 ├── tests/                     pytest testleri
 ├── docs/DEGISIKLIKLER.md      Değişiklik notları
-├── data/                      SQLite veritabanı ve outbox (git'e girmez)
+├── data/                      SQLite veritabanı, outbox ve generated_cvs/ PDF'leri (git'e girmez)
 ├── requirements.txt           Python bağımlılıkları
 ├── pyproject.toml             Proje bilgisi ve pytest ayarları
 └── .env.example               Ayar şablonu (.env git'e girmez)
