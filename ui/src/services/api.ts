@@ -6,6 +6,11 @@
  * hem arayüzü hem API'yi sunar, böylece tarayıcı localhost'a bağlanmaz.
  */
 import type {
+  AccountOverview,
+  AdminMaintenanceResult,
+  AdminUserView,
+  AuthStatus,
+  AdminOverview,
   AnalyzeResponse,
   ApplicationView,
   ApproveDispatchResponse,
@@ -31,9 +36,13 @@ import type {
   SelectionResponse,
   SourceInfo,
   TailoredApplication,
+  User,
 } from '../types'
 
 export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '')
+
+/** Oturum gerektiren bir istek 401 döndüğünde yayınlanır. */
+export const UNAUTHORIZED_EVENT = 'jobmatch:unauthorized'
 
 export class ApiError extends Error {
   status: number
@@ -66,6 +75,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
+    // Oturum düştüyse (süre doldu, çıkış yapıldı, hesap kapatıldı) uygulama giriş ekranına döner.
+    if (response.status === 401 && !path.startsWith('/auth/')) {
+      window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    }
     const detail =
       payload && typeof payload === 'object' && 'detail' in payload
         ? String((payload as { detail: unknown }).detail)
@@ -213,6 +226,35 @@ export const api = {
   updateProxySettings: (payload: { rotation_strategy?: string; allow_direct?: boolean }) =>
     request<ProxyOverview>('/proxy/settings', { method: 'PATCH', body: JSON.stringify(payload) }),
   outbox: () => request<{ items: { name: string; path: string; size: number }[]; email_mode: string }>('/outbox'),
+
+  // --- Hesap ----------------------------------------------------------- //
+  authStatus: () => request<AuthStatus>('/auth/status'),
+  me: () => request<User>('/auth/me'),
+  login: (email: string, password: string) =>
+    request<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  register: (payload: { email: string; password: string; display_name: string }) =>
+    request<User>('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  logout: () => request<{ ok: boolean; message: string }>('/auth/logout', { method: 'POST' }),
+  account: () => request<AccountOverview>('/auth/account'),
+  updateProfile: (display_name: string) =>
+    request<User>('/auth/me', { method: 'PATCH', body: JSON.stringify({ display_name }) }),
+  changePassword: (current_password: string, new_password: string) =>
+    request<{ ok: boolean; message: string }>('/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    }),
+  logoutOthers: () => request<{ ok: boolean; message: string }>('/auth/logout-others', { method: 'POST' }),
+
+  // --- Yönetim paneli -------------------------------------------------- //
+  adminUsers: () => request<AdminUserView[]>('/admin/users'),
+  adminUpdateUser: (id: string, payload: { role?: 'admin' | 'user'; is_active?: boolean }) =>
+    request<AdminUserView>(`/admin/users/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  adminDeleteUser: (id: string) =>
+    request<{ ok: boolean; message: string }>(`/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  adminOverview: () => request<AdminOverview>('/admin/overview'),
+  adminBackup: () => request<AdminMaintenanceResult>('/admin/backup', { method: 'POST' }),
+  adminVacuum: () => request<AdminMaintenanceResult>('/admin/vacuum', { method: 'POST' }),
+  clearDemoJobs: () => request<{ ok: boolean; message: string }>('/jobs/clear-demo', { method: 'POST' }),
 
   // --- Otomasyon: ilan seçimi ------------------------------------------- //
   selectJobs: (payload: SelectionRequest = {}) =>

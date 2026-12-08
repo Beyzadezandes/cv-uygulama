@@ -6,6 +6,10 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, Query
 
 from jobmatch.api.dependencies import get_scraper, get_storage
+from jobmatch.api.auth_deps import require_admin
+
+#: Genel sistem ayarları yalnızca geliştiricilere (admin) açıktır.
+ADMIN_ONLY = [Depends(require_admin)]
 from jobmatch.core.models import DispatchLogView
 from jobmatch.core.storage import Storage
 
@@ -29,6 +33,6 @@ def list_logs(
     return storage.dispatch_log_views(logs)
 
 
-@router.get("/logs/scraper", summary="Scraper çalışma logları (proxy, hata, süre)")
+@router.get("/logs/scraper", dependencies=ADMIN_ONLY, summary="Scraper çalışma logları (proxy, hata, süre)")
 def scraper_logs(limit: int = Query(default=100, ge=1, le=500), scraper=Depends(get_scraper)):
     return {"logs": scraper.recent_logs(limit)}

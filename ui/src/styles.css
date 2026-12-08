@@ -1502,3 +1502,182 @@ textarea {
     border-radius: 0;
   }
 }
+
+/* -------------------------------------------------------------- Yönetim paneli */
+.admin-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.admin-check {
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.admin-check-ok {
+  border-left-color: var(--success);
+}
+.admin-check-info {
+  border-left-color: var(--accent);
+}
+.admin-check-warning {
+  border-left-color: var(--warning);
+}
+.admin-check-detail {
+  margin: 4px 0 0;
+}
+.admin-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.admin-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.admin-action {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.admin-action p {
+  margin: 2px 0 0;
+}
+.admin-action .btn {
+  flex-shrink: 0;
+}
+.admin-kv {
+  grid-template-columns: minmax(150px, 40%) minmax(0, 1fr);
+}
+.admin-kv dd {
+  min-width: 0;
+  display: flex;
+}
+.admin .table {
+  table-layout: auto;
+}
+
+.plain-fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.plain-fieldset:disabled {
+  opacity: 0.75;
+}
+
+/* -------------------------------------------------------------- Hesap / giriş */
+.auth-screen {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  padding: 28px;
+}
+.auth-brand {
+  margin-bottom: 20px;
+  padding: 0;
+}
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  margin-bottom: 18px;
+}
+.auth-tab {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 8px 10px;
+  border-radius: calc(var(--radius-sm) - 2px);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.auth-tab.active {
+  background: var(--accent-grad);
+  color: #fff;
+}
+.auth-title {
+  font-size: 20px;
+  margin: 0 0 4px;
+}
+.auth-sub {
+  margin: 0 0 16px;
+}
+.auth-form {
+  gap: 12px;
+  margin-top: 12px;
+}
+.auth-foot {
+  margin: 16px 0 0;
+  line-height: 1.5;
+}
+.user-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.user-chip {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.user-chip:hover {
+  border-color: var(--border-strong);
+}
+.user-avatar {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-grad);
+  color: #fff;
+  font-weight: 700;
+}
+.user-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.user-name {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13px;
+}
+.user-role {
+  font-size: 11px;
+  color: var(--muted);
+}
+.admin-users td {
+  vertical-align: middle;
+}

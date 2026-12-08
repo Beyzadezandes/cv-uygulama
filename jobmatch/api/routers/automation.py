@@ -6,6 +6,10 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from jobmatch.api.dependencies import get_collector, get_storage
+from jobmatch.api.auth_deps import require_admin
+
+#: Genel sistem ayarları yalnızca geliştiricilere (admin) açıktır.
+ADMIN_ONLY = [Depends(require_admin)]
 from jobmatch.integrations.crowdai import CrowdAINotConfigured
 from jobmatch.core.models import (
     AutoCollectConfig,
@@ -130,7 +134,7 @@ def auto_collect_status(collector=Depends(get_collector)) -> AutoCollectStatus:
 
 
 @router.put(
-    "/auto-collect",
+    "/auto-collect", dependencies=ADMIN_ONLY,
     response_model=AutoCollectStatus,
     summary="Otomatik ilan toplama ayarlarını günceller (zamanlayıcıyı başlatır/durdurur)",
 )
@@ -142,7 +146,7 @@ def update_auto_collect(
 
 
 @router.post(
-    "/auto-collect/run",
+    "/auto-collect/run", dependencies=ADMIN_ONLY,
     response_model=ScrapeRunView,
     summary="Otomatik toplama döngüsünü hemen çalıştırır",
 )

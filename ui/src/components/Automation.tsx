@@ -16,6 +16,8 @@ interface Props {
   sources: SourceInfo[]
   liveScrapingEnabled: boolean
   onJobsChanged: () => Promise<void> | void
+  /** Ortak toplama ayarları yalnızca geliştiricilere (admin) açıktır. */
+  canManage?: boolean
 }
 
 const VERDICT_LABELS: Record<SelectionVerdict, string> = {
@@ -56,7 +58,7 @@ const DEFAULT_CONFIG: AutoCollectConfig = {
   review_score: 40,
 }
 
-export default function Automation({ sources, liveScrapingEnabled, onJobsChanged }: Props) {
+export default function Automation({ sources, liveScrapingEnabled, onJobsChanged, canManage = true }: Props) {
   const [status, setStatus] = useState<AutoCollectStatus | null>(null)
   const [config, setConfig] = useState<AutoCollectConfig>(DEFAULT_CONFIG)
   const [selections, setSelections] = useState<JobSelection[]>([])
@@ -191,7 +193,7 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
           <Badge tone={liveScrapingEnabled ? 'success' : 'warning'}>
             Canlı çekim {liveScrapingEnabled ? 'açık' : 'kapalı'}
           </Badge>
-          <button className="btn btn-sm" type="button" disabled={busy} onClick={runNow}>
+          <button className="btn btn-sm" type="button" disabled={busy || !canManage} onClick={runNow}>
             {busy ? <span className="spinner" /> : null}
             Şimdi Çalıştır
           </button>
@@ -266,9 +268,14 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
 
       <div className="split">
         <div className="stack">
+          <fieldset className="plain-fieldset" disabled={!canManage}>
           <Card
             title="Otomatik toplama ayarları"
-            subtitle="Ayarlar kalıcıdır; uygulama yeniden başlatıldığında zamanlayıcı kendiliğinden açılır."
+            subtitle={
+              canManage
+                ? 'Ayarlar kalıcıdır; uygulama yeniden başlatıldığında zamanlayıcı kendiliğinden açılır.'
+                : 'Ortak ilan toplama ayarlarını yalnızca geliştiriciler değiştirebilir. Toplanan ilanlar sizin Ana CV’nize göre ayrıca analiz edilir.'
+            }
           >
             <div className="stack">
               <label className="row-tight small">
@@ -456,6 +463,7 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
               </div>
             </div>
           </Card>
+          </fieldset>
 
           <Card
             title="Elle seçim çalıştır"

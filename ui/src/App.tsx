@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import Dashboard from './components/Dashboard'
 import JobFeed from './components/JobFeed'
 import {
+  IconAdmin,
   IconBolt,
   IconBook,
   IconBriefcase,
@@ -13,6 +14,7 @@ import {
   IconSearch,
   IconShield,
   IconSparkles,
+  IconLogout,
   IconSun,
   IconUser,
 } from './components/icons'
@@ -22,8 +24,11 @@ import GeneratedCvs from './components/GeneratedCvs'
 import Approval from './components/Approval'
 import ProxySettings from './components/ProxySettings'
 import Automation from './components/Automation'
+import AdminPanel from './components/AdminPanel'
+import Account, { ROLE_LABELS } from './components/Account'
+import Login from './components/Login'
 import { Alert, Badge, Spinner } from './components/ui'
-import { api, ApiError } from './services/api'
+import { api, ApiError, UNAUTHORIZED_EVENT } from './services/api'
 import type {
   ApplicationView,
   BaseCV,
@@ -33,11 +38,14 @@ import type {
   ProxyOverview,
   SourceInfo,
   TailoredApplication,
+  User,
 } from './types'
 
-type SectionKey = 'overview' | 'jobs' | 'basecv' | 'studio' | 'cvs' | 'approval' | 'proxy' | 'automation'
+type SectionKey = 'overview' | 'jobs' | 'basecv' | 'studio' | 'cvs' | 'approval' | 'proxy' | 'automation' | 'admin' | 'account'
 
-const NAV_GROUPS: { title: string; items: { key: SectionKey; label: string; hint: string; icon: ReactNode }[] }[] = [
+type NavItem = { key: SectionKey; label: string; hint: string; icon: ReactNode; adminOnly?: boolean }
+
+const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   {
     title: 'Genel',
     items: [
@@ -58,7 +66,9 @@ const NAV_GROUPS: { title: string; items: { key: SectionKey; label: string; hint
     title: 'Ayarlar',
     items: [
       { key: 'automation', label: 'Otomasyon & E-posta', hint: 'Zamanlayıcı, AI seçim, günlük özet', icon: <IconBolt /> },
-      { key: 'proxy', label: 'Proxy & Kaynaklar', hint: 'Proxy havuzu, hız, loglar', icon: <IconShield /> },
+      { key: 'proxy', label: 'Proxy & Kaynaklar', hint: 'Proxy havuzu, hız, loglar', icon: <IconShield />, adminOnly: true },
+      { key: 'account', label: 'Hesabım', hint: 'Profil, parola ve oturumlar', icon: <IconUser /> },
+      { key: 'admin', label: 'Yönetim Paneli', hint: 'Yalnızca geliştiriciler: sistem, kullanıcılar, bakım', icon: <IconAdmin />, adminOnly: true },
     ],
   },
 ]
@@ -85,7 +95,16 @@ const EMPTY_BASE_CV: BaseCV = {
   updated_at: '',
 }
 
-export default function App() {
+function Workspace({
+  user,
+  onUserChange,
+  onLogout,
+}: {
+  user: User
+  onUserChange: (user: User) => void
+  onLogout: () => void
+}) {
+  const isAdmin = user.role === 'admin'
   const [section, setSectionState] = useState<SectionKey>('overview')
   const [navOpen, setNavOpen] = useState(false)
   const [search, setSearch] = useState('')
@@ -132,7 +151,7 @@ export default function App() {
         api.listJobs({ limit: 100 }),
         api.sources(),
         api.health(),
-        api.proxyOverview(),
+        isAdmin ? api.proxyOverview() : Promise.resolve(null),
         api.logs({ limit: 50 }),
         api.listApplications(),
       ])
@@ -153,7 +172,7 @@ export default function App() {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [isAdmin])
 
   useEffect(() => {
     void loadAll()
@@ -242,7 +261,7 @@ export default function App() {
           {NAV_GROUPS.map((group) => (
             <div key={group.title}>
               <div className="nav-group">{group.title}</div>
-              {group.items.map((item) => (
+              {group.items.filter((item) => isAdmin || !item.adminOnly).map((item) => (
                 <button
                   key={item.key}
                   className={`nav-item ${section === item.key ? 'active' : ''}`}
@@ -265,6 +284,18 @@ export default function App() {
         </nav>
 
         <div className="sidebar-footer">
+          <div className="user-box">
+            <button className="user-chip" type="button" onClick={() => setSection('account')} title="Hesabım">
+              <span className="user-avatar">{(user.display_name || user.email).trim().charAt(0).toLocaleUpperCase('tr-TR')}</span>
+              <span className="user-meta">
+                <span className="user-name truncate">{user.display_name || user.email}</span>
+                <span className="user-role">{ROLE_LABELS[user.role]}</span>
+              </span>
+            </button>
+            <button className="icon-btn" type="button" onClick={onLogout} aria-label="Çıkış yap" title="Çıkış yap">
+              <IconLogout />
+            </button>
+          </div>
           <div className="row-tight">
             <Badge tone={health?.crowdai.configured ? 'success' : 'default'}>
               CrowdAI {health?.crowdai.configured ? 'bağlı' : 'yerel mod'}
@@ -401,7 +432,7 @@ export default function App() {
           />
         )}
 
-        {section === 'proxy' && (
+        {section === 'proxy' && isAdmin && (
           proxy ? (
             <ProxySettings proxy={proxy} sources={sources} onRefresh={loadAll} />
           ) : (
@@ -414,9 +445,72 @@ export default function App() {
             sources={sources}
             liveScrapingEnabled={health?.live_scraping ?? false}
             onJobsChanged={reloadJobs}
+            canManage={isAdmin}
           />
+        )}
+
+        {section === 'admin' && isAdmin && (
+          <AdminPanel currentUserId={user.id} offline={offline} refreshKey={refreshKey} onDataChanged={loadAll} />
+        )}
+
+        {section === 'account' && (
+          <Account user={user} onUserChange={onUserChange} onLogout={onLogout} onNavigate={setSection} />
         )}
       </main>
     </div>
   )
+}
+
+/**
+ * Oturum kapısı: giriş yapılmadan uygulamanın hiçbir bölümü açılmaz.
+ * Oturum herhangi bir istekte düşerse (401) giriş ekranına dönülür.
+ */
+export default function App() {
+  const [user, setUser] = useState<User | null>(null)
+  const [checking, setChecking] = useState(true)
+  const [offline, setOffline] = useState(false)
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', localStorage.getItem(THEME_KEY) ?? 'dark')
+    api
+      .me()
+      .then((me) => setUser(me))
+      .catch((err) => {
+        setUser(null)
+        setOffline(!(err instanceof ApiError))
+      })
+      .finally(() => setChecking(false))
+    const onUnauthorized = () => setUser(null)
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+    return () => window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized)
+  }, [])
+
+  const logout = useCallback(async () => {
+    try {
+      await api.logout()
+    } finally {
+      setUser(null)
+    }
+  }, [])
+
+  if (checking) {
+    return (
+      <div className="auth-screen">
+        <Spinner />
+      </div>
+    )
+  }
+  if (!user) {
+    return (
+      <Login
+        offline={offline}
+        onSignedIn={(signedIn) => {
+          setOffline(false)
+          setUser(signedIn)
+        }}
+      />
+    )
+  }
+  // key: farklı bir hesapla girişte önceki kullanıcının verisi bellekte kalmasın.
+  return <Workspace key={user.id} user={user} onUserChange={setUser} onLogout={() => void logout()} />
 }

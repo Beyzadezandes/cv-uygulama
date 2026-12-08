@@ -19,6 +19,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from typing import Callable, Dict, List, Optional, Tuple
 
+from jobmatch.core.context import user_scope
 from jobmatch.core.config import BASE_DIR, Settings, get_settings
 from jobmatch.core.models import (
     EmailDigestConfig,
@@ -340,14 +341,20 @@ class DigestScheduler:
 
     def _loop(self) -> None:
         while not self._stop_event.is_set():
-            try:
-                self.tick()
-            except Exception as exc:  # pragma: no cover - döngü kırılmamalı
-                state = self._state()
-                state["last_result"] = f"Hata: {exc}"
-                self._save_state(state)
+            self.tick_all()
             if self._stop_event.wait(CHECK_INTERVAL_SECONDS):
                 break
+
+    def tick_all(self) -> None:
+        """Her kullanıcının kendi özet ayarına göre saati gelmiş özetini gönderir."""
+        for uid in self.storage.user_scopes():
+            with user_scope(uid):
+                try:
+                    self.tick()
+                except Exception as exc:  # pragma: no cover - döngü kırılmamalı
+                    state = self._state()
+                    state["last_result"] = f"Hata: {exc}"
+                    self._save_state(state)
 
     def tick(self) -> Optional[EmailDigestSendResult]:
         """Saati gelmiş dilim varsa özeti gönderir."""

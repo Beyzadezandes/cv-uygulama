@@ -69,7 +69,7 @@ def test_pdfs_survive_restart(client, storage, demo_job):
 
     record = _generate(client, demo_job.id)
     reset_dependencies()  # uygulama yeniden başlatılmış gibi: bağlantılar kapanır
-    fresh = TestClient(app)
+    fresh = TestClient(app, cookies=dict(client.cookies))  # oturum yeniden başlatmada da geçerli
     listed = fresh.get("/generated-cvs").json()
     assert [item["id"] for item in listed] == [record["id"]]
     assert listed[0]["file_available"]

@@ -114,7 +114,40 @@ Ardından **Otomasyon & E-posta** ekranındaki **Günlük ilan özeti e-postası
 (İstanbul saati) girip özeti etkinleştirin. `EMAIL_MODE=outbox` iken e-posta gönderilmez,
 yalnızca uygulama içinde saklanır.
 
-### 5. İlk kullanım
+### 5. Hesaplar ve ilk giriş
+
+Uygulamaya giriş yapmadan hiçbir ekran açılmaz. İki rol vardır:
+
+| Rol | Kim | Erişim |
+|---|---|---|
+| **Kullanıcı** | Giriş ekranındaki **Kayıt ol** sekmesinden kaydolan herkes | Kendi Ana CV'si, başvuruları, üretilen CV'leri, e-posta özeti ve **Hesabım** paneli |
+| **Geliştirici (admin)** | Komut satırından oluşturulan veya bir geliştiricinin yetki verdiği hesap | Yukarıdakilere ek olarak **Yönetim Paneli**, **Proxy & Kaynaklar** ve ortak otomatik toplama ayarları |
+
+Her kullanıcının verisi ayrıdır: bir kullanıcı başkasının CV'sini, başvurularını veya PDF'lerini
+göremez. İlan listesi herkes için ortaktır; ilan üzerindeki ilerleme (analiz, seçim, başvuru
+durumu) kişiye özeldir.
+
+**İlk geliştirici hesabını oluşturun** (proje klasöründe, uygulama çalışırken de olur):
+
+```powershell
+.\.venv\Scripts\python -m jobmatch.manage admin-olustur
+```
+
+E-posta, ad ve parola sorulur; parola ekranda görünmez. Giriş sistemi eklenmeden önceki
+verileriniz (Ana CV, başvurular, üretilen CV'ler) **ilk geliştirici hesabına aktarılır**, kaybolmaz.
+
+Diğer komutlar:
+
+| Komut | Ne yapar |
+|---|---|
+| `python -m jobmatch.manage kullanicilar` | Hesapları listeler |
+| `python -m jobmatch.manage rol-ver <e-posta> admin` | Kayıtlı bir kullanıcıyı geliştirici yapar (`user` ile geri alınır) |
+| `python -m jobmatch.manage parola-sifirla <e-posta>` | Unutulan parolayı değiştirir, açık oturumları kapatır |
+
+Kayıtları kapatmak için `.env` içinde `ALLOW_REGISTRATION=false` yapın; o zaman hesapları
+yalnızca geliştiriciler açar.
+
+### 6. İlk kullanım
 
 Arayüzün sol menüsü üç gruptan oluşur:
 
@@ -127,7 +160,9 @@ Arayüzün sol menüsü üç gruptan oluşur:
 | Başvuru | **Üretilen CV'lerim** | İlana özel CV'lerin PDF'i: oluşturma, önizleme, indirme, yeniden üretme, silme |
 | Başvuru | **Onay ve Başvuru** | İnsan onayı ve ilanın kendi bağlantısından başvuru |
 | Ayarlar | **Otomasyon & E-posta** | Otomatik toplama zamanlayıcısı, AI seçim, günlük e-posta özeti |
-| Ayarlar | **Proxy & Kaynaklar** | Proxy havuzu, kaynak durumları, loglar |
+| Ayarlar | **Proxy & Kaynaklar** | Proxy havuzu, kaynak durumları, loglar (yalnızca geliştirici) |
+| Ayarlar | **Hesabım** | Profil, parola değiştirme, oturumlar, verilerinizin özeti |
+| Ayarlar | **Yönetim Paneli** | Yalnızca geliştirici: sistem durumu, güvenlik denetimleri, kullanıcılar, yedek ve bakım |
 
 Sağ üstteki düğmeyle koyu (varsayılan) ve açık tema arasında geçiş yapılır.
 
@@ -320,10 +355,21 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 5. **Çift denetimli CrowdAI çıktısı.** Modelin "eşleşti" dediği her yetkinlik Ana CV metninde
    doğrulanır; doğrulanamayanlar `gap_skills`’e taşınır. İçerik üretiminde doğrulama
    başarısızsa yerel deterministik üretime düşülür.
-6. **Varsayılan olarak kapalı.** Canlı çekim (`SCRAPER_LIVE_ENABLED`), LinkedIn, gerçek e-posta
+6. **Yalnızca yerel erişim.** Sunucu yalnızca `127.0.0.1`'i dinler. Tarayıcıda açık başka bir
+   web sitesi API'yi kullanamaz: izinli arayüz adresleri dışından gelen istekler (`Origin`)
+   ve tarayıcının "başka site" olarak işaretlediği değiştirici istekler `403` ile, yabancı
+   `Host` başlıkları (DNS rebinding) `400` ile reddedilir. `CORS_ALLOW_ORIGINS` içindeki `*`
+   yok sayılır; ek bir arayüz adresi gerekirse tam adres yazılır.
+7. **Giriş zorunlu, veriler kişiye özel.** Giriş/kayıt dışındaki tüm uçlar oturum ister (`401`).
+   Parolalar `scrypt` ile tuzlanarak özetlenir; oturum anahtarı `HttpOnly` ve `SameSite=Strict`
+   çerezde tutulur, veritabanında yalnızca özeti saklanır; oturumlar 7 gün sonra sona erer.
+   Art arda 5 hatalı giriş 15 dakika engellenir. Yönetim, proxy, outbox ve ortak toplama
+   ayarları yalnızca geliştirici rolüne açıktır (`403`). Kullanıcıya ait kayıtlar başka bir
+   hesaptan kimlik numarasıyla da açılamaz (`404`).
+8. **Varsayılan olarak kapalı.** Canlı çekim (`SCRAPER_LIVE_ENABLED`), LinkedIn, gerçek e-posta
    (`EMAIL_MODE=smtp`), özel ağ ATS uç noktaları ve otomatik toplama zamanlayıcısı
    (`AUTO_COLLECT_ENABLED`) varsayılan olarak devre dışıdır.
-7. **Seçim kararı doğrulanır.** Otomatik seçimde modelin `selected` kararı yerel puan eşiğini
+9. **Seçim kararı doğrulanır.** Otomatik seçimde modelin `selected` kararı yerel puan eşiğini
    geçmiyorsa düşürülür; modelin yetenlik listeleri ve gerekçesi Ana CV'ye karşı denetlenir.
    Ayrıntılar için aşağıdaki "Otomatik ilan toplama" bölümüne bakınız.
 

@@ -757,3 +757,130 @@ class DispatchLogView(DispatchLog):
 class OkResponse(BaseModel):
     ok: bool = True
     message: str = ""
+
+
+# --------------------------------------------------------------------------- #
+# Yönetim paneli
+# --------------------------------------------------------------------------- #
+class AdminCheck(BaseModel):
+    """Yönetim panelindeki tek bir güvenlik/yapılandırma denetimi."""
+
+    key: str
+    label: str
+    level: Literal["ok", "info", "warning"]
+    detail: str = ""
+
+
+class AdminFolder(BaseModel):
+    key: str
+    label: str
+    path: str
+    files: int = 0
+    size_bytes: int = 0
+
+
+class AdminBackup(BaseModel):
+    name: str
+    size_bytes: int
+    created_at: str
+
+
+class AdminSetting(BaseModel):
+    """Panelde gösterilen ayar. Gizli değerler hiçbir zaman döndürülmez."""
+
+    group: str
+    key: str
+    value: str
+    secret: bool = False
+
+
+class AdminOverview(BaseModel):
+    version: str
+    app_env: str
+    python_version: str
+    platform: str
+    started_at: str
+    uptime_seconds: int
+    database_path: str
+    database_size_bytes: int
+    wal_size_bytes: int
+    table_counts: Dict[str, int]
+    demo_jobs: int
+    folders: List[AdminFolder]
+    backups: List[AdminBackup]
+    checks: List[AdminCheck]
+    settings: List[AdminSetting]
+    allowed_hosts: List[str]
+    allowed_origins: List[str]
+
+
+class AdminMaintenanceResult(BaseModel):
+    ok: bool = True
+    message: str = ""
+    size_before_bytes: int = 0
+    size_after_bytes: int = 0
+    backup: Optional[AdminBackup] = None
+
+
+# --------------------------------------------------------------------------- #
+# Kullanıcı hesapları
+# --------------------------------------------------------------------------- #
+UserRole = Literal["admin", "user"]
+
+
+class UserPublic(BaseModel):
+    """Yanıtlarda dönen kullanıcı bilgisi; parola özeti hiçbir zaman dahil edilmez."""
+
+    id: str
+    email: str
+    display_name: str = ""
+    role: UserRole = "user"
+    is_active: bool = True
+    created_at: str = ""
+    last_login_at: str = ""
+
+
+class AdminUserView(UserPublic):
+    active_sessions: int = 0
+    has_base_cv: bool = False
+    applications: int = 0
+
+
+class AuthStatus(BaseModel):
+    """Giriş ekranının ihtiyaç duyduğu genel bilgi (oturum gerektirmez)."""
+
+    registration_open: bool
+    has_admin: bool
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)
+    display_name: str = Field(default="", max_length=80)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)
+
+
+class ProfileUpdate(BaseModel):
+    display_name: str = Field(max_length=80)
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(max_length=256)
+    new_password: str = Field(max_length=256)
+
+
+class AdminUserUpdate(BaseModel):
+    role: Optional[UserRole] = None
+    is_active: Optional[bool] = None
+
+
+class AccountOverview(BaseModel):
+    user: UserPublic
+    active_sessions: int = 0
+    has_base_cv: bool = False
+    applications: int = 0
+    generated_cvs: int = 0

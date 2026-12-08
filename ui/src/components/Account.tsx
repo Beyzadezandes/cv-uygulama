@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { api } from '../services/api'
+import type { AccountOverview, User } from '../types'
+import { Alert, Badge, Card, Field, Spinner } from './ui'
+
+function formatDate(iso: string): string {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime())
+    ? iso
+    : date.toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })
+}
+
+export const ROLE_LABELS: Record<User['role'], string> = { admin: 'Geliştirici (admin)', user: 'Kullanıcı' }
+
+export default function Account({
+  user,
+  onUserChange,
+  onLogout,
+  onNavigate,
+}: {
+  user: User
+  onUserChange: (user: User) => void
+  onLogout: () => void
+  onNavigate: (section: 'basecv' | 'cvs' | 'approval') => void
+}) {
+  const [overview, setOverview] = useState<AccountOverview | null>(null)
+  const [name, setName] = useState(user.display_name)
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [next2, setNext2] = useState('')
+  const [busy, setBusy] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      setOverview(await api.account())
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Hesap bilgileri yüklenemedi.')
+    }
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const run = async (key: string, action: () => Promise<string>) => {
+    setBusy(key)
+    setNotice(null)
+    setError(null)
+    try {
+      setNotice(await action())
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'İşlem tamamlanamadı.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const saveProfile = (event: FormEvent) => {
+    event.preventDefault()
+    void run('profile', async () => {
+      const updated = await api.updateProfile(name)
+      onUserChange(updated)
+      return 'Profil güncellendi.'
+    })
+  }
+
+  const savePassword = (event: FormEvent) => {
+    event.preventDefault()
+    if (next !== next2) {
+      setError('Yeni parolalar eşleşmiyor.')
+      return
+    }
+    void run('password', async () => {
+      const result = await api.changePassword(current, next)
+      setCurrent('')
+      setNext('')
+      setNext2('')
+      return result.message
+    })
+  }
+
+  return (
+    <div className="stack">
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">Hesabım</h1>
+          <p className="page-desc">
+            Profil bilgileriniz, parolanız ve oturumlarınız. Ana CV’niz, başvurularınız ve üretilen CV’leriniz
+            yalnızca size görünür.
+          </p>
+        </div>
+        <button className="btn btn-sm btn-danger" type="button" onClick={onLogout}>
+          Çıkış yap
+        </button>
+      </div>
+
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <Alert kind="error">{error}</Alert>}
+
+      <div className="grid grid-2" style={{ alignItems: 'start' }}>
+        <Card title="Profil" subtitle="Ad bilginiz CV’nizden bağımsızdır; yalnızca uygulamada görünür.">
+          <form className="stack" onSubmit={saveProfile}>
+            <dl className="kv">
+              <dt>E-posta</dt>
+              <dd>{user.email}</dd>
+              <dt>Rol</dt>
+              <dd>
+                <Badge tone={user.role === 'admin' ? 'accent' : 'default'}>{ROLE_LABELS[user.role]}</Badge>
+              </dd>
+              <dt>Kayıt tarihi</dt>
+              <dd>{formatDate(user.created_at)}</dd>
+              <dt>Son giriş</dt>
+              <dd>{formatDate(user.last_login_at)}</dd>
+            </dl>
+            <Field label="Ad Soyad">
+              <input className="input" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <div>
+              <button
+                className="btn btn-sm btn-primary"
+                type="submit"
+                disabled={busy !== null || name.trim() === user.display_name}
+              >
+                {busy === 'profile' && <Spinner />} Kaydet
+              </button>
+            </div>
+          </form>
+        </Card>
+
+        <Card title="Parola değiştir" subtitle="Değiştirince diğer cihazlardaki oturumlarınız kapanır.">
+          <form className="stack" onSubmit={savePassword}>
+            <Field label="Mevcut parola">
+              <input
+                className="input"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={current}
+                onChange={(e) => setCurrent(e.target.value)}
+              />
+            </Field>
+            <Field label="Yeni parola" hint="En az 8 karakter.">
+              <input
+                className="input"
+                type="password"
+                required
+                minLength={8}
+                autoComplete="new-password"
+                value={next}
+                onChange={(e) => setNext(e.target.value)}
+              />
+            </Field>
+            <Field label="Yeni parola (tekrar)">
+              <input
+                className="input"
+                type="password"
+                required
+                autoComplete="new-password"
+                value={next2}
+                onChange={(e) => setNext2(e.target.value)}
+              />
+            </Field>
+            <div>
+              <button className="btn btn-sm btn-primary" type="submit" disabled={busy !== null}>
+                {busy === 'password' && <Spinner />} Parolayı değiştir
+              </button>
+            </div>
+          </form>
+        </Card>
+      </div>
+
+      <div className="grid grid-2" style={{ alignItems: 'start' }}>
+        <Card title="Verilerim" subtitle="Hesabınıza ait kayıtlar">
+          {overview ? (
+            <table className="table">
+              <tbody>
+                <tr>
+                  <td>Referans Ana CV</td>
+                  <td>
+                    <Badge tone={overview.has_base_cv ? 'success' : 'warning'}>
+                      {overview.has_base_cv ? 'yüklü' : 'henüz yok'}
+                    </Badge>
+                  </td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button className="link-btn" type="button" onClick={() => onNavigate('basecv')}>
+                      Aç
+                    </button>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Hazırlanan başvurular</td>
+                  <td>{overview.applications}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button className="link-btn" type="button" onClick={() => onNavigate('approval')}>
+                      Aç
+                    </button>
+                  </td>
+                </tr>
+                <tr>
+                  <td>Üretilen CV PDF’leri</td>
+                  <td>{overview.generated_cvs}</td>
+                  <td style={{ textAlign: 'right' }}>
+                    <button className="link-btn" type="button" onClick={() => onNavigate('cvs')}>
+                      Aç
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          ) : (
+            <Spinner />
+          )}
+        </Card>
+
+        <Card title="Oturumlar" subtitle="Oturumlar 7 gün sonra kendiliğinden sona erer.">
+          <div className="stack">
+            <p className="small" style={{ margin: 0 }}>
+              Açık oturum sayısı: <strong>{overview?.active_sessions ?? '—'}</strong> (bu cihaz dahil)
+            </p>
+            <div className="row">
+              <button
+                className="btn btn-sm"
+                type="button"
+                disabled={busy !== null || (overview?.active_sessions ?? 0) <= 1}
+                onClick={() => void run('others', async () => (await api.logoutOthers()).message)}
+              >
+                {busy === 'others' && <Spinner />} Diğer cihazlardan çıkış yap
+              </button>
+              <button className="btn btn-sm btn-danger" type="button" onClick={onLogout}>
+                Bu cihazdan çıkış yap
+              </button>
+            </div>
+          </div>
+        </Card>
+      </div>
+    </div>
+  )
+}

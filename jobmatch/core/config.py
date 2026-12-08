@@ -41,6 +41,29 @@ DEFAULT_SOURCES: Tuple[str, ...] = (
 )
 
 
+#: API'ye erişebilecek ana makine adları (DNS rebinding koruması).
+DEFAULT_ALLOWED_HOSTS: Tuple[str, ...] = ("127.0.0.1", "localhost", "::1")
+
+#: API'yi tarayıcıdan kullanabilecek arayüz adresleri. "*" kabul edilmez.
+DEFAULT_ALLOWED_ORIGINS: Tuple[str, ...] = (
+    "http://127.0.0.1:5173",  # Vite geliştirme arayüzü
+    "http://localhost:5173",
+    "http://127.0.0.1:8000",  # FastAPI'nin sunduğu derlenmiş arayüz ve /docs
+    "http://localhost:8000",
+)
+
+
+def _origins() -> Tuple[str, ...]:
+    """Varsayılan yerel adresler + ``CORS_ALLOW_ORIGINS`` ile eklenen tam adresler.
+
+    Eski ``.env`` dosyalarındaki ``*`` değeri güvenli değildir (her siteye izin verir)
+    ve yok sayılır.
+    """
+    extra = [o.strip().rstrip("/") for o in _env("CORS_ALLOW_ORIGINS").split(",")]
+    extra = [o for o in extra if o and o != "*" and o.startswith(("http://", "https://"))]
+    return tuple(dict.fromkeys([*DEFAULT_ALLOWED_ORIGINS, *extra]))
+
+
 def _env(name: str, default: str = "") -> str:
     value = os.getenv(name)
     return value.strip() if value is not None else default
@@ -106,6 +129,7 @@ class Settings:
     database_path: Path
     seed_demo_data: bool
     cors_allow_origins: Tuple[str, ...]
+    allowed_hosts: Tuple[str, ...]
 
     # CrowdAI
     crowdai_api_key: str
@@ -175,6 +199,8 @@ class Settings:
     auto_collect_review_score: int
     auto_collect_run_on_start: bool
     auto_purge_demo: bool
+    # Kullanıcı hesapları
+    allow_registration: bool
 
     @property
     def crowdai_configured(self) -> bool:
@@ -191,7 +217,10 @@ def load_settings() -> Settings:
         app_env=_env("APP_ENV", "development"),
         database_path=db_path,
         seed_demo_data=_bool("SEED_DEMO_DATA", True),
-        cors_allow_origins=_csv("CORS_ALLOW_ORIGINS", ("*",)),
+        cors_allow_origins=_origins(),
+        allowed_hosts=tuple(
+            dict.fromkeys([*DEFAULT_ALLOWED_HOSTS, *(h for h in _csv("ALLOWED_HOSTS", ()) if h != "*")])
+        ),
         crowdai_api_key=_env("CROWDAI_API_KEY"),
         crowdai_base_url=_env("CROWDAI_BASE_URL", "https://api.crowdai.example/v1"),
         crowdai_model=_env("CROWDAI_MODEL", "crowdai-default"),
@@ -257,6 +286,7 @@ def load_settings() -> Settings:
         auto_collect_review_score=_int("AUTO_COLLECT_REVIEW_SCORE", 40, 0, 100),
         auto_collect_run_on_start=_bool("AUTO_COLLECT_RUN_ON_START", True),
         auto_purge_demo=_bool("AUTO_PURGE_DEMO", True),
+        allow_registration=_bool("ALLOW_REGISTRATION", True),
     )
 
 

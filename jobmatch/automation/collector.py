@@ -17,6 +17,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Dict, List, Optional
 
+from jobmatch.core.context import user_scope
 from jobmatch.core.config import Settings, get_settings
 from jobmatch.core.models import (
     AutoCollectConfig,
@@ -179,15 +180,18 @@ class AutoCollector:
         """
         extra = [part.strip() for part in config.query.split(",") if part.strip()]
         candidates: List[str] = []
-        cv = self.storage.get_base_cv("base")
-        # Demo CV'den sorgu türetmek kullanıcıyla ilgisiz ilanlar getirir.
-        if cv is not None and not cv.is_demo:
-            titles = [item.title.strip() for item in cv.experience if item.title and item.title.strip()]
-            if titles:
-                candidates.append(titles[0])
-            candidates.extend(skill.strip() for skill in cv.skills[:2] if skill and skill.strip())
+        # Her kullanıcının Ana CV'sinden sorgu türetilir (ilanlar herkes için ortaktır).
+        for uid in self.storage.user_scopes():
+            with user_scope(uid):
+                cv = self.storage.get_base_cv("base")
+            # Demo CV'den sorgu türetmek kullanıcıyla ilgisiz ilanlar getirir.
+            if cv is not None and not cv.is_demo:
+                titles = [item.title.strip() for item in cv.experience if item.title and item.title.strip()]
+                if titles:
+                    candidates.append(titles[0])
+                candidates.extend(skill.strip() for skill in cv.skills[:2] if skill and skill.strip())
         unique: List[str] = []
-        for item in candidates[:3] + extra:
+        for item in candidates[:6] + extra:
             if item.lower() not in {u.lower() for u in unique}:
                 unique.append(item)
         return unique[:6] or [""]
@@ -273,28 +277,11 @@ class AutoCollector:
                 "Canlı çekim kapalı (SCRAPER_LIVE_ENABLED=false); yalnızca kayıtlı ilanlar işlendi."
             )
 
-        base_cv = self.storage.get_base_cv("base")
-        if base_cv is None:
-            run.errors.append("Referans Ana CV tanımlı değil; analiz ve seçim yapılamadı.")
-        elif base_cv.is_demo and (config.analyze or config.select):
-            run.errors.append(
-                "Ana CV şu an demo veri; analiz ve seçim demo CV'ye göre yapıldı. "
-                "Kendi CV'nizi yükleyin (POST /api/cv-dosya-yukle)."
-            )
-
-        # Bu turda gelenler + önceki turlardan analiz bekleyen (status=new) ilanlar.
-        pending = self._pending_jobs(new_jobs, updated_ids)
-
-        if config.analyze:
-            run.analyzed = self._analyze_pending(pending, config.provider)
-
-        if config.select:
-            try:
-                selection = self._select(pending, config)
-                run.selected = selection.get("selected", 0)
-            except Exception as exc:
-                self._last_error = str(exc)
-                run.errors.append(f"Seçim hatası: {exc}")
+        # Analiz ve seçim her kullanıcı için kendi Ana CV'sine göre ayrı yapılır.
+        scopes = self.storage.user_scopes() or [""]
+        for uid in scopes:
+            with user_scope(uid):
+                self._process_user(run, config, new_jobs, updated_ids, multi=len(scopes) > 1)
 
         run.finished_at = utc_now()
         # Yalnızca "canlı çekim kapalı" uyarısı varsa ve iş yapıldıysa kısmi başarı say.
@@ -307,6 +294,42 @@ class AutoCollector:
 
         self.storage.insert_scrape_run(run)
         return run
+
+    def _process_user(
+        self,
+        run: ScrapeRunView,
+        config: AutoCollectConfig,
+        new_jobs: List[JobPosting],
+        updated_ids: List[str],
+        multi: bool = False,
+    ) -> None:
+        """Etkin kullanıcı (``user_scope``) için analiz ve seçim yapar; sayıları ``run``a ekler."""
+        base_cv = self.storage.get_base_cv("base")
+        if base_cv is None:
+            if not multi:
+                run.errors.append("Referans Ana CV tanımlı değil; analiz ve seçim yapılamadı.")
+            return
+        if base_cv.is_demo and (config.analyze or config.select) and not multi:
+            run.errors.append(
+                "Ana CV şu an demo veri; analiz ve seçim demo CV'ye göre yapıldı. "
+                "Kendi CV'nizi yükleyin (POST /api/cv-dosya-yukle)."
+            )
+
+        # Bu turda gelenler + önceki turlardan analiz bekleyen (status=new) ilanlar.
+        pending = self._pending_jobs(new_jobs, updated_ids)
+
+        if config.analyze:
+            run.analyzed += self._analyze_pending(pending, config.provider)
+
+        if config.select:
+            try:
+                selection = self._select(pending, config)
+                run.selected += selection.get("selected", 0)
+            except Exception as exc:
+                self._last_error = str(exc)
+                message = f"Seçim hatası: {exc}"
+                if message not in run.errors:
+                    run.errors.append(message)
 
     def _pending_jobs(
         self, new_jobs: List[JobPosting], updated_ids: Optional[List[str]] = None, limit: int = 200

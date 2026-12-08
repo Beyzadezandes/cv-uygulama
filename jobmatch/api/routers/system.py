@@ -7,6 +7,10 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends, HTTPException
 
 from jobmatch.api.dependencies import get_scraper, get_settings, get_storage
+from jobmatch.api.auth_deps import require_admin
+
+#: Genel sistem ayarları yalnızca geliştiricilere (admin) açıktır.
+ADMIN_ONLY = [Depends(require_admin)]
 from jobmatch.integrations.crowdai import get_crowdai_client
 from jobmatch.automation.dispatch import dump_outbox, outbox_listing
 from jobmatch.sources.api_sources import API_SOURCES
@@ -45,17 +49,17 @@ def health(storage: Storage = Depends(get_storage)) -> HealthStatus:
     )
 
 
-@router.get("/proxy", response_model=ProxyOverview, summary="Proxy havuzu durumu ve scraper ayarları")
+@router.get("/proxy", dependencies=ADMIN_ONLY, response_model=ProxyOverview, summary="Proxy havuzu durumu ve scraper ayarları")
 def proxy_overview(scraper=Depends(get_scraper)) -> ProxyOverview:
     return scraper.proxy_overview()
 
 
-@router.get("/proxy/stats", response_model=ProxyStats, summary="Proxy havuzu toplu istatistikleri")
+@router.get("/proxy/stats", dependencies=ADMIN_ONLY, response_model=ProxyStats, summary="Proxy havuzu toplu istatistikleri")
 def proxy_stats(scraper=Depends(get_scraper)) -> ProxyStats:
     return scraper.pool.stats()
 
 
-@router.post("/proxy", response_model=ProxyState, summary="Havuza proxy ekler (isteğe bağlı doğrulamayla)")
+@router.post("/proxy", dependencies=ADMIN_ONLY, response_model=ProxyState, summary="Havuza proxy ekler (isteğe bağlı doğrulamayla)")
 def add_proxy(payload: ProxyEntryRequest, scraper=Depends(get_scraper)) -> ProxyState:
     try:
         return scraper.add_proxy(payload.url, label=payload.label, validate=payload.check)
@@ -63,7 +67,7 @@ def add_proxy(payload: ProxyEntryRequest, scraper=Depends(get_scraper)) -> Proxy
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@router.delete("/proxy/{proxy_url:path}", response_model=OkResponse, summary="Proxy'yi havuzdan çıkarır")
+@router.delete("/proxy/{proxy_url:path}", dependencies=ADMIN_ONLY, response_model=OkResponse, summary="Proxy'yi havuzdan çıkarır")
 def remove_proxy(proxy_url: str, scraper=Depends(get_scraper)) -> OkResponse:
     try:
         removed = scraper.remove_proxy(proxy_url)
@@ -74,7 +78,7 @@ def remove_proxy(proxy_url: str, scraper=Depends(get_scraper)) -> OkResponse:
     return OkResponse(message="Proxy havuzdan çıkarıldı.")
 
 
-@router.post("/proxy/health-check", response_model=List[ProxyState], summary="Proxy havuzunu sağlık kontrolünden geçirir")
+@router.post("/proxy/health-check", dependencies=ADMIN_ONLY, response_model=List[ProxyState], summary="Proxy havuzunu sağlık kontrolünden geçirir")
 def proxy_health_check(scraper=Depends(get_scraper)) -> List[ProxyState]:
     states = scraper.pool.health_check()
     scraper.persist_proxy_state()
@@ -82,7 +86,7 @@ def proxy_health_check(scraper=Depends(get_scraper)) -> List[ProxyState]:
 
 
 @router.post(
-    "/proxy/{proxy_url:path}/validate",
+    "/proxy/{proxy_url:path}/validate", dependencies=ADMIN_ONLY,
     response_model=ProxyState,
     summary="Tek bir proxy'yi sağlık kontrolünden geçirir",
 )
@@ -98,7 +102,7 @@ def validate_proxy(proxy_url: str, scraper=Depends(get_scraper)) -> ProxyState:
     return state
 
 
-@router.post("/proxy/{proxy_url:path}/toggle", response_model=ProxyState, summary="Proxy'yi etkin/pasif yapar")
+@router.post("/proxy/{proxy_url:path}/toggle", dependencies=ADMIN_ONLY, response_model=ProxyState, summary="Proxy'yi etkin/pasif yapar")
 def toggle_proxy(proxy_url: str, enabled: bool = True, scraper=Depends(get_scraper)) -> ProxyState:
     state = scraper.toggle_proxy(proxy_url, enabled)
     if state is None:
@@ -106,7 +110,7 @@ def toggle_proxy(proxy_url: str, enabled: bool = True, scraper=Depends(get_scrap
     return state
 
 
-@router.patch("/proxy/settings", response_model=ProxyOverview, summary="Rotasyon stratejisi ve doğrudan bağlantı ayarı")
+@router.patch("/proxy/settings", dependencies=ADMIN_ONLY, response_model=ProxyOverview, summary="Rotasyon stratejisi ve doğrudan bağlantı ayarı")
 def update_proxy_settings(
     payload: ProxySettingsUpdate, scraper=Depends(get_scraper)
 ) -> ProxyOverview:
@@ -162,12 +166,12 @@ def sources(storage: Storage = Depends(get_storage)) -> Dict[str, Any]:
     return {"sources": items, "live_enabled": settings.scraper_live_enabled}
 
 
-@router.get("/outbox", summary="Outbox'ta bekleyen e-posta mesajları")
+@router.get("/outbox", dependencies=ADMIN_ONLY, summary="Outbox'ta bekleyen e-posta mesajları")
 def outbox() -> Dict[str, Any]:
     return {"items": outbox_listing(), "email_mode": get_settings().email_mode}
 
 
-@router.get("/outbox/{name}", summary="Outbox mesajının içeriği")
+@router.get("/outbox/{name}", dependencies=ADMIN_ONLY, summary="Outbox mesajının içeriği")
 def outbox_item(name: str) -> Dict[str, Any]:
     content = dump_outbox(name)
     if content is None:
@@ -175,13 +179,13 @@ def outbox_item(name: str) -> Dict[str, Any]:
     return {"name": name, "content": content}
 
 
-@router.post("/jobs/clear-demo", response_model=OkResponse, summary="Demo ilanları siler (gerçek ilanlar korunur)")
+@router.post("/jobs/clear-demo", dependencies=ADMIN_ONLY, response_model=OkResponse, summary="Demo ilanları siler (gerçek ilanlar korunur)")
 def clear_demo_jobs(storage: Storage = Depends(get_storage)) -> OkResponse:
     count = storage.delete_demo_jobs()
     return OkResponse(message=f"{count} demo ilan silindi.")
 
 
-@router.post("/seed", response_model=OkResponse, summary="Demo veriyi yükler (tablolar boşsa)")
+@router.post("/seed", dependencies=ADMIN_ONLY, response_model=OkResponse, summary="Demo veriyi yükler (tablolar boşsa)")
 def seed(storage: Storage = Depends(get_storage)) -> OkResponse:
     from jobmatch.demo_data import seed_if_empty
 

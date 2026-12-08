@@ -577,3 +577,92 @@ export interface EmailDigestStatus {
   last_count: number
   pending_count: number
 }
+
+// --- Yönetim paneli ----------------------------------------------------- //
+export interface AdminCheck {
+  key: string
+  label: string
+  level: 'ok' | 'info' | 'warning'
+  detail: string
+}
+
+export interface AdminFolder {
+  key: string
+  label: string
+  path: string
+  files: number
+  size_bytes: number
+}
+
+export interface AdminBackup {
+  name: string
+  size_bytes: number
+  created_at: string
+}
+
+export interface AdminSetting {
+  group: string
+  key: string
+  value: string
+  secret: boolean
+}
+
+export interface AdminOverview {
+  version: string
+  app_env: string
+  python_version: string
+  platform: string
+  started_at: string
+  uptime_seconds: number
+  database_path: string
+  database_size_bytes: number
+  wal_size_bytes: number
+  table_counts: Record<string, number>
+  demo_jobs: number
+  folders: AdminFolder[]
+  backups: AdminBackup[]
+  checks: AdminCheck[]
+  settings: AdminSetting[]
+  allowed_hosts: string[]
+  allowed_origins: string[]
+}
+
+export interface AdminMaintenanceResult {
+  ok: boolean
+  message: string
+  size_before_bytes: number
+  size_after_bytes: number
+  backup: AdminBackup | null
+}
+
+// --- Kullanıcı hesapları ------------------------------------------------ //
+export type UserRole = 'admin' | 'user'
+
+export interface User {
+  id: string
+  email: string
+  display_name: string
+  role: UserRole
+  is_active: boolean
+  created_at: string
+  last_login_at: string
+}
+
+export interface AdminUserView extends User {
+  active_sessions: number
+  has_base_cv: boolean
+  applications: number
+}
+
+export interface AuthStatus {
+  registration_open: boolean
+  has_admin: boolean
+}
+
+export interface AccountOverview {
+  user: User
+  active_sessions: number
+  has_base_cv: boolean
+  applications: number
+  generated_cvs: number
+}

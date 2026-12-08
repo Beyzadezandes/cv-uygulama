@@ -26,6 +26,7 @@ from jobmatch.core.models import (
     ScrapeRunView,
     TailoredApplication,
 )
+from jobmatch.core.context import current_user_id
 from jobmatch.core.utils import job_fingerprint, utc_now
 
 SCHEMA = """
@@ -185,7 +186,47 @@ CREATE TABLE IF NOT EXISTS generated_cvs (
 );
 -- Aynı ilan + dil için tek kayıt: yeniden üretim kaydı günceller, çoğaltmaz.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_generated_cvs_job_lang ON generated_cvs(user_id, job_id, language);
+
+-- Kullanıcı hesapları. Parolalar yalnızca scrypt özeti olarak saklanır.
+CREATE TABLE IF NOT EXISTS users (
+    id             TEXT PRIMARY KEY,
+    email          TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    display_name   TEXT NOT NULL DEFAULT '',
+    password_hash  TEXT NOT NULL,
+    role           TEXT NOT NULL DEFAULT 'user',
+    is_active      INTEGER NOT NULL DEFAULT 1,
+    created_at     TEXT NOT NULL DEFAULT '',
+    last_login_at  TEXT NOT NULL DEFAULT ''
+);
+
+-- Oturumlar. Tarayıcıdaki çerez değerinin kendisi değil, SHA-256 özeti saklanır.
+CREATE TABLE IF NOT EXISTS sessions (
+    id          TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    created_at  TEXT NOT NULL DEFAULT '',
+    expires_at  TEXT NOT NULL DEFAULT '',
+    user_agent  TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+-- İlanlar ortaktır; her kullanıcının ilan üzerindeki ilerlemesi (analiz edildi,
+-- başvuruldu...) ayrı tutulur.
+CREATE TABLE IF NOT EXISTS job_user_status (
+    user_id    TEXT NOT NULL,
+    job_id     TEXT NOT NULL,
+    status     TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (user_id, job_id),
+    FOREIGN KEY (job_id) REFERENCES job_postings(id) ON DELETE CASCADE
+);
 """
+
+#: Kullanıcıya özel tablolar ("" = henüz bir hesaba bağlanmamış eski veri).
+USER_SCOPED_TABLES = ("base_cv", "job_analyses", "job_selections", "tailored_applications", "dispatch_logs")
+
+#: Kullanıcıya özel ayar anahtarları (``anahtar@kullanıcı`` olarak saklanır).
+USER_SCOPED_SETTINGS = frozenset({"email_digest", "email_digest_state"})
 
 #: Eski veritabanlarına sonradan eklenen sütunlar: (tablo, sütun, tanım).
 #: `CREATE TABLE IF NOT EXISTS` var olan tabloya sütun eklemez; bu liste eksikleri tamamlar.
@@ -197,6 +238,11 @@ _MIGRATIONS = (
     ("job_analyses", "job_hash", "TEXT NOT NULL DEFAULT ''"),
     ("base_cv", "activities", "TEXT NOT NULL DEFAULT '[]'"),
     ("generated_cvs", "base_cv_fingerprint", "TEXT NOT NULL DEFAULT ''"),
+    ("base_cv", "user_id", "TEXT NOT NULL DEFAULT ''"),
+    ("job_analyses", "user_id", "TEXT NOT NULL DEFAULT ''"),
+    ("job_selections", "user_id", "TEXT NOT NULL DEFAULT ''"),
+    ("tailored_applications", "user_id", "TEXT NOT NULL DEFAULT ''"),
+    ("dispatch_logs", "user_id", "TEXT NOT NULL DEFAULT ''"),
 )
 
 _JSON_FIELDS = {
@@ -255,6 +301,8 @@ class Storage:
             existing = {row[1] for row in self._conn.execute(f"PRAGMA table_info({table})").fetchall()}
             if column not in existing:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+        for table in USER_SCOPED_TABLES:
+            self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_user ON {table}(user_id)")
         # Mevcut ilanlar için görülme tarihini oluşturma tarihiyle doldur.
         self._conn.execute(
             "UPDATE job_postings SET last_seen_at = created_at WHERE last_seen_at = '' AND created_at != ''"
@@ -276,6 +324,60 @@ class Storage:
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    # ------------------------------------------------------------------ #
+    # Yönetim / bakım
+    # ------------------------------------------------------------------ #
+    #: Yönetim panelinde satır sayısı gösterilen tablolar (sabit liste: SQL'e
+    #: kullanıcı girdisi karışmaz).
+    ADMIN_TABLES: Sequence[str] = (
+        "job_postings",
+        "job_analyses",
+        "job_selections",
+        "tailored_applications",
+        "generated_cvs",
+        "dispatch_logs",
+        "scrape_runs",
+        "base_cv",
+        "users",
+        "sessions",
+        "app_settings",
+    )
+
+    def table_counts(self) -> Dict[str, int]:
+        """Yönetim paneli için tablo başına satır sayısı."""
+        with self._lock:
+            return {
+                table: int(self._conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+                for table in self.ADMIN_TABLES
+            }
+
+    def demo_job_count(self) -> int:
+        with self._lock:
+            return int(self._conn.execute("SELECT COUNT(*) FROM job_postings WHERE is_demo = 1").fetchone()[0])
+
+    def backup_to(self, target: Path) -> Path:
+        """Veritabanının tutarlı bir kopyasını ``target`` dosyasına yazar.
+
+        SQLite'ın çevrimiçi yedekleme API'si kullanılır: uygulama çalışırken de
+        tutarlı bir anlık görüntü alınır, ana dosyaya dokunulmaz.
+        """
+        target = Path(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with self._lock:
+            dest = sqlite3.connect(str(target))
+            try:
+                self._conn.backup(dest)
+            finally:
+                dest.close()
+        return target
+
+    def vacuum(self) -> None:
+        """Silinen kayıtlardan kalan boş alanı geri kazanır (veri değişmez)."""
+        with self._lock:
+            self._conn.commit()
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self._conn.execute("VACUUM")
 
     # ------------------------------------------------------------------ #
     # Satır <-> model dönüşümleri
@@ -347,21 +449,37 @@ class Storage:
     # ------------------------------------------------------------------ #
     # base_cv
     # ------------------------------------------------------------------ #
+    def _base_cv_row(self, user_id: str) -> Optional[Dict[str, Any]]:
+        rows = self._select("base_cv", "user_id = ?", (user_id,), order="rowid ASC")
+        return rows[0] if rows else None
+
     def get_base_cv(self, cv_id: str = "base") -> Optional[BaseCV]:
-        rows = self._select("base_cv", "id = ?", (cv_id,))
-        return BaseCV(**rows[0]) if rows else None
+        """Etkin kullanıcının Referans Ana CV'si.
+
+        Her kullanıcının tek bir Ana CV'si vardır; dışarıya her zaman ``id="base"``
+        olarak döner (veritabanındaki satır kimliği kullanıcıya göre farklı olabilir).
+        """
+        row = self._base_cv_row(current_user_id())
+        if row is None:
+            return None
+        row["id"] = cv_id
+        return BaseCV(**row)
 
     def save_base_cv(self, cv: BaseCV) -> BaseCV:
+        uid = current_user_id()
         payload = cv.model_dump()
         payload["updated_at"] = utc_now()
-        with self._cursor() as cursor:
-            cursor.execute("SELECT 1 FROM base_cv WHERE id = ?", (payload["id"],))
-            exists = cursor.fetchone() is not None
-        if exists:
+        existing = self._base_cv_row(uid)
+        if existing is not None:
+            payload["id"] = existing["id"]
             self._update("base_cv", payload)
         else:
+            with self._cursor() as cursor:
+                taken = cursor.execute("SELECT 1 FROM base_cv WHERE id = 'base'").fetchone() is not None
+            payload["id"] = f"base_{uid}" if (taken or uid) else "base"
+            payload["user_id"] = uid
             self._insert("base_cv", payload)
-        return self.get_base_cv(payload["id"]) or cv
+        return self.get_base_cv(cv.id or "base") or cv
 
     # ------------------------------------------------------------------ #
     # job_postings
@@ -373,12 +491,33 @@ class Storage:
         return job
 
     def update_job(self, job: JobPosting) -> JobPosting:
-        self._update("job_postings", job.model_dump())
-        return job
+        """İlan bilgisini günceller; durum (status) etkin kullanıcıya özel yazılır."""
+        payload = job.model_dump()
+        status = payload.pop("status", None)
+        self._update("job_postings", payload)
+        if status:
+            self.set_job_status(job.id, status)
+        return self.get_job(job.id) or job
+
+    #: İlanın etkin kullanıcıya göre durumu (kişisel kayıt yoksa ilanın genel durumu).
+    _JOB_SELECT = (
+        "SELECT j.*, COALESCE(us.status, j.status) AS effective_status FROM job_postings j "
+        "LEFT JOIN job_user_status us ON us.job_id = j.id AND us.user_id = ?"
+    )
+
+    def _job_rows(self, sql: str, params: Sequence[Any]) -> List[JobPosting]:
+        with self._cursor() as cursor:
+            rows = cursor.execute(sql, tuple(params)).fetchall()
+        jobs: List[JobPosting] = []
+        for row in rows:
+            data = self._row_to_dict(row)
+            data["status"] = data.pop("effective_status", data.get("status"))
+            jobs.append(JobPosting(**data))
+        return jobs
 
     def get_job(self, job_id: str) -> Optional[JobPosting]:
-        rows = self._select("job_postings", "id = ?", (job_id,))
-        return JobPosting(**rows[0]) if rows else None
+        jobs = self._job_rows(f"{self._JOB_SELECT} WHERE j.id = ?", (current_user_id(), job_id))
+        return jobs[0] if jobs else None
 
     def list_jobs(
         self,
@@ -390,43 +529,42 @@ class Storage:
         limit: int = 200,
         offset: int = 0,
     ) -> List[JobPosting]:
+        uid = current_user_id()
         clauses: List[str] = []
-        params: List[Any] = []
+        params: List[Any] = [uid]
         if sources:
             source_list = list(sources)
             if source_list:
-                clauses.append("source IN (" + ",".join("?" for _ in source_list) + ")")
+                clauses.append("j.source IN (" + ",".join("?" for _ in source_list) + ")")
                 params.extend(source_list)
         if statuses:
             status_list = list(statuses)
             if status_list:
-                clauses.append("status IN (" + ",".join("?" for _ in status_list) + ")")
+                clauses.append("COALESCE(us.status, j.status) IN (" + ",".join("?" for _ in status_list) + ")")
                 params.extend(status_list)
         if query:
-            clauses.append("(lower(title) LIKE ? OR lower(company) LIKE ? OR lower(description) LIKE ?)")
+            clauses.append("(lower(j.title) LIKE ? OR lower(j.company) LIKE ? OR lower(j.description) LIKE ?)")
             like = f"%{query.lower()}%"
             params.extend([like, like, like])
-        where = " AND ".join(clauses) if clauses else ""
 
         if min_score is not None:
-            sql = f"""
-                SELECT j.* FROM job_postings j
-                LEFT JOIN job_analyses a ON a.id = (
-                    SELECT id FROM job_analyses WHERE job_id = j.id ORDER BY created_at DESC LIMIT 1
-                )
-                {('WHERE ' + where + ' AND ') if where else 'WHERE '}
-                a.match_score >= ?
-                ORDER BY COALESCE(a.match_score, 0) DESC, j.created_at DESC
-                LIMIT ? OFFSET ?
-            """
-            params = params + [min_score, limit, offset]
-            with self._cursor() as cursor:
-                rows = cursor.execute(sql, tuple(params)).fetchall()
-            return [JobPosting(**self._row_to_dict(row)) for row in rows]
+            sql = (
+                "SELECT j.*, COALESCE(us.status, j.status) AS effective_status FROM job_postings j "
+                "LEFT JOIN job_user_status us ON us.job_id = j.id AND us.user_id = ? "
+                "LEFT JOIN job_analyses a ON a.id = ("
+                "SELECT id FROM job_analyses WHERE job_id = j.id AND user_id = ? "
+                "ORDER BY created_at DESC LIMIT 1)"
+            )
+            clauses.append("a.match_score >= ?")
+            sql += " WHERE " + " AND ".join(clauses)
+            sql += " ORDER BY COALESCE(a.match_score, 0) DESC, j.created_at DESC LIMIT ? OFFSET ?"
+            return self._job_rows(sql, [uid, uid, *params[1:], min_score, limit, offset])
 
-        rows = self._select("job_postings", where, params, order="created_at DESC, rowid DESC")
-        window = rows[offset : offset + limit]
-        return [JobPosting(**row) for row in window]
+        sql = self._JOB_SELECT
+        if clauses:
+            sql += " WHERE " + " AND ".join(clauses)
+        sql += " ORDER BY j.created_at DESC, j.rowid DESC LIMIT ? OFFSET ?"
+        return self._job_rows(sql, [*params, limit, offset])
 
     def source_job_stats(self) -> Dict[str, Dict[str, Any]]:
         """Gerçek (demo olmayan) ilanlar için kaynak başına adet ve son görülme zamanı."""
@@ -443,7 +581,10 @@ class Storage:
             placeholders = ",".join("?" for _ in status_list)
             with self._cursor() as cursor:
                 row = cursor.execute(
-                    f"SELECT COUNT(*) AS c FROM job_postings WHERE status IN ({placeholders})", tuple(status_list)
+                    "SELECT COUNT(*) AS c FROM job_postings j "
+                    "LEFT JOIN job_user_status us ON us.job_id = j.id AND us.user_id = ? "
+                    f"WHERE COALESCE(us.status, j.status) IN ({placeholders})",
+                    (current_user_id(), *status_list),
                 ).fetchone()
         else:
             with self._cursor() as cursor:
@@ -478,12 +619,21 @@ class Storage:
         return False
 
     def find_job_by_external(self, source: str, external_id: str) -> Optional[JobPosting]:
-        rows = self._select("job_postings", "source = ? AND external_id = ?", (source, external_id))
-        return JobPosting(**rows[0]) if rows else None
+        jobs = self._job_rows(
+            f"{self._JOB_SELECT} WHERE j.source = ? AND j.external_id = ?", (current_user_id(), source, external_id)
+        )
+        return jobs[0] if jobs else None
 
     def set_job_status(self, job_id: str, status: str) -> None:
+        """Etkin kullanıcının ilan üzerindeki durumunu yazar (ilanın kendisi ortaktır)."""
         with self._cursor() as cursor:
-            cursor.execute("UPDATE job_postings SET status = ? WHERE id = ?", (status, job_id))
+            if cursor.execute("SELECT 1 FROM job_postings WHERE id = ?", (job_id,)).fetchone() is None:
+                return
+            cursor.execute(
+                "INSERT INTO job_user_status (user_id, job_id, status, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(user_id, job_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at",
+                (current_user_id(), job_id, status, utc_now()),
+            )
 
     def set_job_status_if(self, job_id: str, status: str, allowed_from: Iterable[str]) -> bool:
         """Durumu yalnızca mevcut durum `allowed_from` içindeyse değiştirir.
@@ -494,13 +644,12 @@ class Storage:
         states = list(allowed_from)
         if not states:
             return False
-        placeholders = ",".join("?" for _ in states)
-        with self._cursor() as cursor:
-            cursor.execute(
-                f"UPDATE job_postings SET status = ? WHERE id = ? AND status IN ({placeholders})",
-                (status, job_id, *states),
-            )
-            return cursor.rowcount > 0
+        with self._lock:
+            job = self.get_job(job_id)
+            if job is None or job.status not in states:
+                return False
+            self.set_job_status(job_id, status)
+            return True
 
     def refresh_job_from_source(
         self, source: str, external_id: str, fields: Dict[str, str], *, update_description: bool
@@ -590,24 +739,28 @@ class Storage:
             job = self.get_job(analysis.job_id)
             if job is not None:
                 analysis.job_hash = job_fingerprint(job.title, job.company, job.location, job.description)
-        self._insert("job_analyses", analysis.model_dump())
+        self._insert("job_analyses", {**analysis.model_dump(), "user_id": current_user_id()})
         return analysis
 
     def latest_analysis(self, job_id: str) -> Optional[JobAnalysis]:
-        rows = self._select("job_analyses", "job_id = ?", (job_id,), order="created_at DESC, rowid DESC")
+        rows = self._select(
+            "job_analyses", "job_id = ? AND user_id = ?", (job_id, current_user_id()), order="created_at DESC, rowid DESC"
+        )
         return JobAnalysis(**rows[0]) if rows else None
 
     def list_analyses(self, job_ids: Optional[Iterable[str]] = None) -> List[JobAnalysis]:
         if job_ids:
             ids = list(job_ids)
             placeholders = ",".join("?" for _ in ids)
-            rows = self._select("job_analyses", f"job_id IN ({placeholders})", ids, order="created_at DESC")
+            rows = self._select(
+                "job_analyses", f"user_id = ? AND job_id IN ({placeholders})", [current_user_id(), *ids], order="created_at DESC"
+            )
         else:
-            rows = self._select("job_analyses", order="created_at DESC")
+            rows = self._select("job_analyses", "user_id = ?", (current_user_id(),), order="created_at DESC")
         return [JobAnalysis(**row) for row in rows]
 
     def latest_analyses_map(self) -> Dict[str, JobAnalysis]:
-        rows = self._select("job_analyses", order="created_at DESC, rowid DESC")
+        rows = self._select("job_analyses", "user_id = ?", (current_user_id(),), order="created_at DESC, rowid DESC")
         result: Dict[str, JobAnalysis] = {}
         for row in rows:
             analysis = JobAnalysis(**row)
@@ -618,7 +771,7 @@ class Storage:
     # tailored_applications
     # ------------------------------------------------------------------ #
     def insert_application(self, application: TailoredApplication) -> TailoredApplication:
-        self._insert("tailored_applications", application.model_dump())
+        self._insert("tailored_applications", {**application.model_dump(), "user_id": current_user_id()})
         return application
 
     def update_application(self, application: TailoredApplication) -> TailoredApplication:
@@ -628,12 +781,15 @@ class Storage:
         return application
 
     def get_application(self, application_id: str) -> Optional[TailoredApplication]:
-        rows = self._select("tailored_applications", "id = ?", (application_id,))
+        rows = self._select("tailored_applications", "id = ? AND user_id = ?", (application_id, current_user_id()))
         return TailoredApplication(**rows[0]) if rows else None
 
     def application_for_job(self, job_id: str) -> Optional[TailoredApplication]:
         rows = self._select(
-            "tailored_applications", "job_id = ?", (job_id,), order="created_at DESC, rowid DESC"
+            "tailored_applications",
+            "job_id = ? AND user_id = ?",
+            (job_id, current_user_id()),
+            order="created_at DESC, rowid DESC",
         )
         return TailoredApplication(**rows[0]) if rows else None
 
@@ -641,18 +797,21 @@ class Storage:
         if approval_status:
             rows = self._select(
                 "tailored_applications",
-                "approval_status = ?",
-                (approval_status,),
+                "approval_status = ? AND user_id = ?",
+                (approval_status, current_user_id()),
                 order="updated_at DESC, rowid DESC",
             )
         else:
-            rows = self._select("tailored_applications", order="updated_at DESC, rowid DESC")
+            rows = self._select(
+                "tailored_applications", "user_id = ?", (current_user_id(),), order="updated_at DESC, rowid DESC"
+            )
         return [TailoredApplication(**row) for row in rows]
 
     # ------------------------------------------------------------------- #
     # generated_cvs
     # ------------------------------------------------------------------- #
     def upsert_generated_cv(self, record: GeneratedCV) -> GeneratedCV:
+        record.user_id = current_user_id()
         if self._select("generated_cvs", "id = ?", (record.id,)):
             payload = record.model_dump()
             payload["updated_at"] = record.updated_at or utc_now()
@@ -662,28 +821,30 @@ class Storage:
         return record
 
     def get_generated_cv(self, record_id: str) -> Optional[GeneratedCV]:
-        rows = self._select("generated_cvs", "id = ?", (record_id,))
+        rows = self._select("generated_cvs", "id = ? AND user_id = ?", (record_id, current_user_id()))
         return GeneratedCV(**rows[0]) if rows else None
 
-    def find_generated_cv(self, job_id: str, language: str, user_id: str = "local") -> Optional[GeneratedCV]:
+    def find_generated_cv(self, job_id: str, language: str, user_id: Optional[str] = None) -> Optional[GeneratedCV]:
+        user_id = current_user_id() if user_id is None else user_id
         rows = self._select(
             "generated_cvs", "user_id = ? AND job_id = ? AND language = ?", (user_id, job_id, language)
         )
         return GeneratedCV(**rows[0]) if rows else None
 
-    def list_generated_cvs(self, user_id: str = "local") -> List[GeneratedCV]:
+    def list_generated_cvs(self, user_id: Optional[str] = None) -> List[GeneratedCV]:
+        user_id = current_user_id() if user_id is None else user_id
         rows = self._select("generated_cvs", "user_id = ?", (user_id,), order="updated_at DESC, rowid DESC")
         return [GeneratedCV(**row) for row in rows]
 
     def delete_generated_cv(self, record_id: str) -> None:
         with self._cursor() as cursor:
-            cursor.execute("DELETE FROM generated_cvs WHERE id = ?", (record_id,))
+            cursor.execute("DELETE FROM generated_cvs WHERE id = ? AND user_id = ?", (record_id, current_user_id()))
 
     # ------------------------------------------------------------------- #
     # dispatch_logs
     # ------------------------------------------------------------------- #
     def insert_dispatch_log(self, log: DispatchLog) -> DispatchLog:
-        self._insert("dispatch_logs", log.model_dump())
+        self._insert("dispatch_logs", {**log.model_dump(), "user_id": current_user_id()})
         return log
 
     def update_dispatch_log(self, log: DispatchLog) -> DispatchLog:
@@ -698,8 +859,8 @@ class Storage:
         delivery_status: Optional[str] = None,
         limit: int = 200,
     ) -> List[DispatchLog]:
-        clauses: List[str] = []
-        params: List[Any] = []
+        clauses: List[str] = ["user_id = ?"]
+        params: List[Any] = [current_user_id()]
         if application_id:
             clauses.append("application_id = ?")
             params.append(application_id)
@@ -714,26 +875,28 @@ class Storage:
         return [DispatchLog(**row) for row in rows[:limit]]
 
     def get_dispatch_log(self, log_id: str) -> Optional[DispatchLog]:
-        rows = self._select("dispatch_logs", "id = ?", (log_id,))
+        rows = self._select("dispatch_logs", "id = ? AND user_id = ?", (log_id, current_user_id()))
         return DispatchLog(**rows[0]) if rows else None
 
     # ------------------------------------------------------------------ #
     # job_selections
     # ------------------------------------------------------------------ #
     def insert_selection(self, selection: JobSelection) -> JobSelection:
-        self._insert("job_selections", selection.model_dump())
+        self._insert("job_selections", {**selection.model_dump(), "user_id": current_user_id()})
         return selection
 
     def upsert_selection(self, selection: JobSelection) -> JobSelection:
         """Aynı ilan için yeni seçimi yazar (önceki kayıt silinir)."""
         with self._cursor() as cursor:
-            cursor.execute("DELETE FROM job_selections WHERE job_id = ?", (selection.job_id,))
-        self._insert("job_selections", selection.model_dump())
+            cursor.execute(
+                "DELETE FROM job_selections WHERE job_id = ? AND user_id = ?", (selection.job_id, current_user_id())
+            )
+        self._insert("job_selections", {**selection.model_dump(), "user_id": current_user_id()})
         return selection
 
     def latest_selection(self, job_id: str) -> Optional[JobSelection]:
         rows = self._select(
-            "job_selections", "job_id = ?", (job_id,), order="created_at DESC, rowid DESC"
+            "job_selections", "job_id = ? AND user_id = ?", (job_id, current_user_id()), order="created_at DESC, rowid DESC"
         )
         return JobSelection(**rows[0]) if rows else None
 
@@ -744,8 +907,8 @@ class Storage:
         job_ids: Optional[Iterable[str]] = None,
         limit: int = 200,
     ) -> List[JobSelection]:
-        clauses: List[str] = []
-        params: List[Any] = []
+        clauses: List[str] = ["user_id = ?"]
+        params: List[Any] = [current_user_id()]
         if verdicts:
             verdict_list = list(verdicts)
             clauses.append("verdict IN (" + ",".join("?" for _ in verdict_list) + ")")
@@ -761,7 +924,7 @@ class Storage:
         return [JobSelection(**row) for row in rows[:limit]]
 
     def selected_job_ids(self) -> List[str]:
-        rows = self._select("job_selections", "verdict IN ('selected','review')", order="")
+        rows = self._select("job_selections", "user_id = ? AND verdict IN ('selected','review')", (current_user_id(),))
         return [row["job_id"] for row in rows]
 
     def selection_views(self, selections: List[JobSelection]) -> List[JobSelection]:
@@ -799,7 +962,14 @@ class Storage:
     # ------------------------------------------------------------------ #
     # app_settings (panelden yönetilen çalışma zamanı ayarları)
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def _setting_key(key: str) -> str:
+        """Kullanıcıya özel ayarlar ``anahtar@kullanıcı`` olarak saklanır."""
+        uid = current_user_id()
+        return f"{key}@{uid}" if uid and key in USER_SCOPED_SETTINGS else key
+
     def get_setting(self, key: str, default: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        key = self._setting_key(key)
         rows = self._select("app_settings", "key = ?", (key,))
         if not rows:
             return dict(default or {})
@@ -811,6 +981,7 @@ class Storage:
         return payload if isinstance(payload, dict) else dict(default or {})
 
     def set_setting(self, key: str, value: Dict[str, Any]) -> Dict[str, Any]:
+        key = self._setting_key(key)
         payload = json.dumps(value, ensure_ascii=False)
         with self._cursor() as cursor:
             cursor.execute("SELECT 1 FROM app_settings WHERE key = ?", (key,))
@@ -830,6 +1001,7 @@ class Storage:
         return value
 
     def delete_setting(self, key: str) -> None:
+        key = self._setting_key(key)
         with self._cursor() as cursor:
             cursor.execute("DELETE FROM app_settings WHERE key = ?", (key,))
 
@@ -867,3 +1039,130 @@ class Storage:
                 )
             )
         return views
+
+    # ------------------------------------------------------------------ #
+    # Kullanıcılar ve oturumlar
+    # ------------------------------------------------------------------ #
+    def create_user(self, user: Dict[str, Any]) -> Dict[str, Any]:
+        with self._cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO users (id, email, display_name, password_hash, role, is_active, created_at) "
+                "VALUES (:id, :email, :display_name, :password_hash, :role, :is_active, :created_at)",
+                user,
+            )
+        return self.get_user(user["id"]) or user
+
+    def get_user(self, user_id: str) -> Optional[Dict[str, Any]]:
+        with self._cursor() as cursor:
+            row = cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_user_by_email(self, email: str) -> Optional[Dict[str, Any]]:
+        with self._cursor() as cursor:
+            row = cursor.execute("SELECT * FROM users WHERE email = ? COLLATE NOCASE", (email,)).fetchone()
+        return dict(row) if row else None
+
+    def list_users(self) -> List[Dict[str, Any]]:
+        with self._cursor() as cursor:
+            rows = cursor.execute("SELECT * FROM users ORDER BY created_at ASC, rowid ASC").fetchall()
+        return [dict(row) for row in rows]
+
+    def count_admins(self, active_only: bool = True) -> int:
+        sql = "SELECT COUNT(*) FROM users WHERE role = 'admin'" + (" AND is_active = 1" if active_only else "")
+        with self._cursor() as cursor:
+            return int(cursor.execute(sql).fetchone()[0])
+
+    def update_user(self, user_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
+        allowed = {"display_name", "password_hash", "role", "is_active", "last_login_at", "email"}
+        values = {key: value for key, value in fields.items() if key in allowed}
+        if values:
+            assignments = ", ".join(f"{key} = :{key}" for key in values)
+            with self._cursor() as cursor:
+                cursor.execute(f"UPDATE users SET {assignments} WHERE id = :__id", {**values, "__id": user_id})
+        return self.get_user(user_id)
+
+    def delete_user(self, user_id: str) -> None:
+        """Kullanıcıyı ve ona ait tüm kişisel verileri siler (ilanlar ortaktır, kalır)."""
+        with self._cursor() as cursor:
+            for table in ("dispatch_logs", "tailored_applications", "job_selections", "job_analyses", "base_cv"):
+                cursor.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+            cursor.execute("DELETE FROM generated_cvs WHERE user_id = ?", (user_id,))
+            cursor.execute("DELETE FROM job_user_status WHERE user_id = ?", (user_id,))
+            for key in USER_SCOPED_SETTINGS:
+                cursor.execute("DELETE FROM app_settings WHERE key = ?", (f"{key}@{user_id}",))
+            cursor.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+            cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
+    def user_scopes(self) -> List[str]:
+        """Arka plan işlerinin dolaşacağı kullanıcılar: etkin hesaplar + sahipsiz eski veri."""
+        with self._cursor() as cursor:
+            ids = [row[0] for row in cursor.execute("SELECT id FROM users WHERE is_active = 1 ORDER BY rowid")]
+            legacy = cursor.execute("SELECT 1 FROM base_cv WHERE user_id = '' LIMIT 1").fetchone()
+        return ([""] if legacy else []) + ids
+
+    def claim_unowned_data(self, user_id: str) -> Dict[str, int]:
+        """Hesaba bağlı olmayan (giriş sistemi öncesi) verileri bu kullanıcıya aktarır.
+
+        İlk geliştirici hesabı oluşturulurken çağrılır; böylece mevcut Ana CV,
+        başvurular ve üretilen CV'ler kaybolmaz.
+        """
+        moved: Dict[str, int] = {}
+        with self._cursor() as cursor:
+            has_cv = cursor.execute("SELECT 1 FROM base_cv WHERE user_id = ?", (user_id,)).fetchone()
+            for table in USER_SCOPED_TABLES:
+                if table == "base_cv" and has_cv:
+                    continue
+                cursor.execute(f"UPDATE {table} SET user_id = ? WHERE user_id = ''", (user_id,))
+                moved[table] = cursor.rowcount
+            cursor.execute("UPDATE generated_cvs SET user_id = ? WHERE user_id IN ('', 'local')", (user_id,))
+            moved["generated_cvs"] = cursor.rowcount
+            # Eski genel ilan durumları bu kullanıcının kişisel durumu olur.
+            cursor.execute(
+                "INSERT OR IGNORE INTO job_user_status (user_id, job_id, status, updated_at) "
+                "SELECT ?, id, status, ? FROM job_postings WHERE status != 'new'",
+                (user_id, utc_now()),
+            )
+            moved["job_status"] = cursor.rowcount
+            cursor.execute("UPDATE job_postings SET status = 'new' WHERE status != 'new'")
+            cursor.execute(
+                "UPDATE OR IGNORE job_user_status SET user_id = ? WHERE user_id = ''", (user_id,)
+            )
+            for key in USER_SCOPED_SETTINGS:
+                cursor.execute(
+                    "UPDATE OR IGNORE app_settings SET key = ? WHERE key = ?", (f"{key}@{user_id}", key)
+                )
+        return moved
+
+    def create_session(self, session_id: str, user_id: str, expires_at: str, user_agent: str = "") -> None:
+        with self._cursor() as cursor:
+            cursor.execute(
+                "INSERT INTO sessions (id, user_id, created_at, expires_at, user_agent) VALUES (?, ?, ?, ?, ?)",
+                (session_id, user_id, utc_now(), expires_at, user_agent[:200]),
+            )
+
+    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        with self._cursor() as cursor:
+            row = cursor.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        return dict(row) if row else None
+
+    def delete_session(self, session_id: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+
+    def delete_user_sessions(self, user_id: str, except_id: str = "") -> int:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM sessions WHERE user_id = ? AND id != ?", (user_id, except_id))
+            return cursor.rowcount
+
+    def count_user_sessions(self, user_id: str) -> int:
+        with self._cursor() as cursor:
+            return int(
+                cursor.execute(
+                    "SELECT COUNT(*) FROM sessions WHERE user_id = ? AND expires_at > ?", (user_id, utc_now())
+                ).fetchone()[0]
+            )
+
+    def purge_expired_sessions(self) -> int:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM sessions WHERE expires_at <= ?", (utc_now(),))
+            return cursor.rowcount
