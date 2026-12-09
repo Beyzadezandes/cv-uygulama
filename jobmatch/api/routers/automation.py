@@ -157,7 +157,8 @@ def run_auto_collect(collector=Depends(get_collector)) -> ScrapeRunView:
 @router.get(
     "/auto-collect/runs",
     response_model=List[ScrapeRunView],
-    summary="Otomatik toplama çalışma geçmişi",
+    summary="Otomatik toplama çalışma geçmişi (canlı kayıt geçmişi; yalnızca yönetici)",
+    dependencies=ADMIN_ONLY,
 )
 def list_auto_collect_runs(limit: int = 50, collector=Depends(get_collector)) -> List[ScrapeRunView]:
     return collector.storage.list_scrape_runs(limit=limit)

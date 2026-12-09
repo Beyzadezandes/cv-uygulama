@@ -91,7 +91,7 @@ Yalnızca backend'i başlatmak için: `.\baslat.bat -SadeceApi`. Kapatmak için 
 | `PROXY_URLS` | Kendi proxy'niz, ör. `http://kullanici:parola@sunucu:port` (virgülle birden fazla) | Hayır |
 | `AUTO_COLLECT_QUERY` | CV'den türetilen aramalara eklenecek terimler, ör. `bilişim` | Hayır |
 | `EMAIL_MODE`, `SMTP_*` | Günlük ilan özeti e-postası (aşağıya bakın) | Hayır |
-| `CROWDAI_API_KEY` | Yapay zekâ destekli analiz; boşsa yerel analiz motoru kullanılır | Hayır |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | İlana özel CV/kapak yazısını dil modeliyle üretir (OpenAI uyumlu herhangi bir servis; aşağıya bakın). Boşsa yerel motor kullanılır | Önerilir |
 | `CV_PDF_FONT`, `CV_PDF_FONT_BOLD` | PDF için Türkçe karakterli `.ttf` yazı tipi; boşsa sistemde otomatik aranır (Windows'ta Arial) | Hayır |
 
 Proxy'leri arayüzdeki **Proxy & Kaynaklar** ekranından da ekleyebilirsiniz; orada eklenenler veritabanında
@@ -120,7 +120,7 @@ Uygulamaya giriş yapmadan hiçbir ekran açılmaz. İki rol vardır:
 
 | Rol | Kim | Erişim |
 |---|---|---|
-| **Kullanıcı** | Giriş ekranındaki **Kayıt ol** sekmesinden kaydolan herkes | Kendi Ana CV'si, başvuruları, üretilen CV'leri, e-posta özeti ve **Hesabım** paneli |
+| **Kullanıcı** | Giriş ekranındaki **Kayıt ol** sekmesinden veya Google/LinkedIn ile kaydolan herkes | Kendi Ana CV'si, başvuruları, üretilen CV'leri, e-posta özeti ve **Hesabım** paneli |
 | **Geliştirici (admin)** | Komut satırından oluşturulan veya bir geliştiricinin yetki verdiği hesap | Yukarıdakilere ek olarak **Yönetim Paneli**, **Proxy & Kaynaklar** ve ortak otomatik toplama ayarları |
 
 Her kullanıcının verisi ayrıdır: bir kullanıcı başkasının CV'sini, başvurularını veya PDF'lerini
@@ -143,28 +143,98 @@ Diğer komutlar:
 | `python -m jobmatch.manage kullanicilar` | Hesapları listeler |
 | `python -m jobmatch.manage rol-ver <e-posta> admin` | Kayıtlı bir kullanıcıyı geliştirici yapar (`user` ile geri alınır) |
 | `python -m jobmatch.manage parola-sifirla <e-posta>` | Unutulan parolayı değiştirir, açık oturumları kapatır |
+| `python -m jobmatch.manage kurulum-kodu` | İlk yönetici için yeni kurulum kodu üretir (sahip yoksa) |
 
 Kayıtları kapatmak için `.env` içinde `ALLOW_REGISTRATION=false` yapın; o zaman hesapları
 yalnızca geliştiriciler açar.
 
+**Yönetici olmak: kurulum kodu ve sahip onayı.**
+
+- **İlk yönetici:** Henüz yönetici yokken uygulama her açılışta terminale tek kullanımlık bir
+  **YÖNETİCİ KURULUM KODU** yazar (24 saat geçerli). Giriş ekranında **Yönetici girişi › İlk
+  yöneticiyi kurulum koduyla belirle** formuna e-posta, parola ve bu kodu girin. Bu hesap
+  uygulamanın **sahibi** olur. Kodu kaçırırsanız yenisini üretin:
+  `python -m jobmatch.manage kurulum-kodu`. Kod veritabanında yalnızca özet olarak tutulur.
+- **Sonraki yöneticiler:** Giriş ekranındaki **Yönetici başvurusu** formundan veya **Hesabım ›
+  Yönetici yetkisi** kartından başvurulur. Sahibin zilinde bildirim çıkar. Başvuruyu yalnızca
+  sahip, **Yönetim Paneli › Yönetici başvuruları** kartından onaylar veya reddeder.
+- Diğer yöneticiler başvuruları görebilir ama onaylayamaz. Yönetici yetkisi veremez ve sahibin
+  hesabına dokunamaz.
+
+**Yönetici modu.** Yönetim alanına (Yönetim Paneli, Proxy & Kaynaklar) girmek için geliştirici
+rolü yetmez; parolanın yeniden girilmesi gerekir:
+
+- Giriş ekranındaki **Yönetici girişi** bağlantısı doğrudan yönetici moduyla giriş yapar. Normal
+  kullanıcılar bu girişi kullanamaz.
+- Normal girişle açılmış bir oturumda Yönetici menüsüne tıklayınca parola tekrar sorulur.
+- Yönetici modunda arayüz turuncu-kırmızı renge geçer ve üstte kalan süre gösterilir.
+- 30 dakika işlem yapılmazsa mod kendiliğinden kapanır. **Yönetici modundan çık** düğmesiyle de
+  hemen kapatılabilir.
+
+**Bildirimler.** Geliştiriciler üst çubuktaki zil simgesinden sistem olaylarını anında görür:
+
+- Sunucu hataları (500), başarısız gönderimler, PDF üretim hataları
+- Hatalı veya yarım kalan kaynak taramaları, otomatik toplamanın çökmesi
+- Gönderilemeyen e-posta özetleri, art arda hatalı giriş nedeniyle kilitlenen hesaplar
+- Yeni kayıtlar
+
+Zil 20 saniyede bir yenilenir. Yeni hata ve uyarılar ekranda kısa bir uyarı olarak belirir;
+izin verilirse masaüstü bildirimi olarak da gelir. Aynı olay 10 dakika içinde tekrarlanırsa tek
+bildirimde sayılır. Yönetim Paneli'nde bildirim listesinin yanında **tüm kullanıcıların
+etkinlikleri** de (başvurular, üretilen CV'ler, gönderimler) görülür.
+
 ### 6. İlk kullanım
 
-Arayüzün sol menüsü üç gruptan oluşur:
+**Giriş ve kayıt ekranı:** site açılınca önce giriş/kayıt kartı gelir; solda yaşayan kristal K
+durur. Bu tarayıcıda hiç giriş yapılmadıysa kart **Kayıt ol** sekmesiyle açılır. Kayıt olunca
+oturum kendiliğinden açılır. Google ve LinkedIn düğmeleri her zaman görünür; sunucuda anahtarları
+yoksa pasif görünürler.
 
-| Grup | Ekran | Ne yapılır |
+**Karşılama:** her girişten ya da kayıttan (e-posta, Google, LinkedIn) sonra kristal K açılış
+animasyonu oynar (ayak izleri yedi taşa basar, yıldızdan kapı silüeti açılır, K parçalanıp yeni
+ışıkta yeniden kurulur). Hesabın ilk
+girişinde ardından 4 adımlı rehber açılır: *Ana CV yükle → Otomatik ilan toplama → Eşleştirme & seçim → İnsan onayı &
+ATS PDF*. **Geç** animasyonu, **Rehberi Atla** rehberi atlar; **Ana Sayfaya Başla** Genel Bakış'ı
+açar. Profil menüsündeki ve Genel Bakış'taki **İzi Tekrar İzle** karşılamayı yeniden oynatır.
+Rehberdeki yükleme, mevcut Referans Ana CV'yi asla değiştirmez; **Demo CV kullan** yalnızca Ana CV
+yokken görünür. İşletim sisteminde "hareketi azalt" açıksa animasyon yerine son sahne gösterilir.
+
+**Genel Bakış:** *Yeni gelen ilanlar* kartı son 3 günde gelen ilanları uyum puanına göre yüksekten
+düşüğe sıralar; ilana tıklayınca ilan detayı açılır. *Etkinlikler* tıklanabilir: hazırlanan CV Onay
+ekranını, onaylanan başvuru Üretilen CV'leri açar. Toplama turlarının canlı kayıt geçmişi yalnızca
+yöneticilere, Yönetim Paneli'nde görünür (sunucu da yönetici girişi ister).
+
+**Geri tuşu:** tarayıcının ya da telefonun Geri tuşu önce açık katmanı (karşılama, ilan detayları,
+CV önizlemesi, bildirimler) kapatır, sonra bir önceki ekrana döner. Genel Bakış'ta uygulamadan
+çıkmadan önce "tekrar Geri'ye basın" uyarısı çıkar.
+
+Gezinme üstteki cam menü çubuğundan yapılır (sol menü yoktur): **Genel Bakış · Ana CV · İlanlar ·
+Üretilen CV'ler · Otomasyon**. Alt ekranı olan başlıkların üzerine fareyle gelince menü açılır.
+Genel Bakış'ın ortasındaki üç telemetri düğümü (Ana CV durumu, eşleşen ilan sayısı ve ortalama uyum,
+hazır ATS PDF sayısı) gerçek verinizden hesaplanır ve tıklanınca ilgili ekrana götürür:
+
+| Menü | Ekran | Ne yapılır |
 |---|---|---|
-| Genel | **Genel Bakış** | İlan sayısı, CV'ye uygun ilanlar, ortalama uyum puanı, son 7 günün grafiği, en uygun fırsatlar |
-| Genel | **İlanlar** | Kaynak filtreleri, uyum skoru, ilan detayı; üst çubuktaki arama bu ekranı açar |
-| Başvuru | **Referans Ana CV** | CV dosyası yükleme, ayrıştırılan bölümleri kontrol edip kaydetme |
-| Başvuru | **CV & Kapak Yazısı** | İlana özel CV ve kapak yazısı üretimi ve düzenlemesi |
-| Başvuru | **Üretilen CV'lerim** | İlana özel CV'lerin PDF'i: oluşturma, önizleme, indirme, yeniden üretme, silme |
-| Başvuru | **Onay ve Başvuru** | İnsan onayı ve ilanın kendi bağlantısından başvuru |
-| Ayarlar | **Otomasyon & E-posta** | Otomatik toplama zamanlayıcısı, AI seçim, günlük e-posta özeti |
-| Ayarlar | **Proxy & Kaynaklar** | Proxy havuzu, kaynak durumları, loglar (yalnızca geliştirici) |
-| Ayarlar | **Hesabım** | Profil, parola değiştirme, oturumlar, verilerinizin özeti |
-| Ayarlar | **Yönetim Paneli** | Yalnızca geliştirici: sistem durumu, güvenlik denetimleri, kullanıcılar, yedek ve bakım |
+| Genel Bakış | **Genel Bakış** | İlan sayısı, CV'ye uygun ilanlar, ortalama uyum puanı, son 7 günün grafiği, en uygun fırsatlar |
+| İlanlar | **İlan bul** | Kaynak ve arama terimi seçimi, yeni ilan çekme ve CV'ye göre puanlama |
+| İlanlar | **İncele & seç** | İlanlar tek tek, okunaklı bir sayfada; her ilanda **Seç** veya **Geç**. Kısayollar: ← → gezin, S seç, G geç |
+| İlanlar | **Seçtiğim ilanlar** | Yalnızca seçtikleriniz; buradan ilana özel CV üretilir |
+| Ana CV | **Referans Ana CV** | CV dosyası yükleme, ayrıştırılan bölümleri kontrol edip kaydetme |
+| Üretilen CV'ler | **CV & Kapak Yazısı** | İlana özel CV ve kapak yazısı üretimi ve düzenlemesi |
+| Üretilen CV'ler | **Üretilen CV'lerim** | İlana özel CV'lerin PDF'i: oluşturma, önizleme, indirme, yeniden üretme, silme |
+| Üretilen CV'ler | **Onay ve Başvuru** | İnsan onayı ve ilanın kendi bağlantısından başvuru |
+| Otomasyon | **Otomasyon** | Otomatik toplama zamanlayıcısı, AI seçim, günlük e-posta özeti, gelen kutusu |
+| Yönetici | **Yönetim Paneli**, **Proxy & Kaynaklar** | Yalnızca yöneticiler |
 
-Sağ üstteki düğmeyle koyu (varsayılan) ve açık tema arasında geçiş yapılır.
+Sağ üstte:
+
+- **Seçtiklerim** kısayolu: fareyle üzerine gelince seçtiğiniz ilanlar açılır; oradan doğrudan CV
+  üretebilir, ilanı açabilir veya listeden çıkarabilirsiniz.
+- **Profil menüsü** (baş harfiniz): Hesabım, açık/koyu tema, dil modeli durumu ve **Çıkış yap**.
+
+Seç/Geç kararları hesabınıza kaydedilir; başka kullanıcılar göremez. Tarayıcının **Geri** düğmesi
+her zaman yalnızca bir adım geri gider (bir önceki ilan veya ekran). Filtreler, sıralama ve
+kararlar korunur, hiçbir işlem geri alınmaz.
 
 1. **Referans Ana CV** ekranından kendi CV'nizi yükleyin. PDF, Word (.docx), ODT, RTF ve TXT
    desteklenir; Türkçe ve İngilizce CV'ler ayrıştırılır (ayrıntı: "Desteklenen CV dosyaları").
@@ -174,8 +244,9 @@ Sağ üstteki düğmeyle koyu (varsayılan) ve açık tema arasında geçiş yap
    `AUTO_COLLECT_INTERVAL_MINUTES` dakikada (varsayılan 15) tekrarlar. Arama terimleri CV'nizdeki
    son unvan ve ilk iki beceriden türetilir; `AUTO_COLLECT_QUERY` terimleri bunlara eklenir.
 3. Her tur: çek → tekilleştir → analiz et → **seçildi / inceleme / elendi**. Sonuçları
-   **Genel Bakış**, **İlanlar** ve **Otomasyon & E-posta** ekranlarında görürsünüz.
-4. Beğendiğiniz ilan için **CV & Kapak Yazısı** ekranında ilana özel CV ve ön yazı üretin;
+   **Genel Bakış**, **İlanlar** ve **Otomasyon** ekranlarında görürsünüz.
+4. **İlanlar › İncele & seç** ekranında ilanları okuyup beğendiklerinizi seçin. Seçtiğiniz ilan için
+   **CV & Kapak Yazısı** ekranında ilana özel CV ve ön yazı üretin;
    Ana CV değişmez.
 5. **Üretilen CV'lerim** ekranında ilanı ve dili seçip **PDF oluştur**'a basın; PDF'i önizleyip
    bilgisayarınıza indirin (ayrıntı: "Üretilen CV'lerim (PDF)").
@@ -323,7 +394,7 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 | `POST /select-jobs` | Toplanan ilanları Ana CV'ye uygunluğa göre `selected / review / rejected` olarak seçer |
 | `GET /selections` · `GET /selections/{job_id}` | Seçim kararları listesi / tek ilan kararı |
 | `GET /auto-collect` · `PUT /auto-collect` | Otomatik toplama durumu ve kalıcı ayarlar (zamanlayıcıyı başlatır/durdurur) |
-| `POST /auto-collect/run` · `GET /auto-collect/runs` | Toplama + analiz + seçim döngüsünü elle çalıştırır / çalışma geçmişi |
+| `POST /auto-collect/run` · `GET /auto-collect/runs` | Toplama + analiz + seçim döngüsünü elle çalıştırır / canlı kayıt geçmişi (yalnızca yönetici modu) |
 | `POST /tailor` | İlana özel ATS CV + kapak yazısı + `grounding_audit` üretir |
 | `POST /approve-dispatch` | Onay doğrulaması ve e-posta / ATS / manuel portal aktarımı |
 | `GET /logs` | Aktarım logları · `GET /logs/scraper` scraper logları |
@@ -334,7 +405,9 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 | `POST /generated-cvs/{id}/regenerate` | `retailor=true`: güncel Ana CV'den yeniden uyarlar · `false`: mevcut metinle PDF'i yeniler |
 | `GET /generated-cvs/{id}/pdf` | PDF'i önizleme için (`download=false`, inline) veya indirme için (`download=true`) döndürür |
 | `DELETE /generated-cvs/{id}` | Yalnızca PDF'i ve kaydını siler |
-| `GET /jobs` · `GET /jobs/{id}` | İlan listesi ve detayı |
+| `GET /jobs` · `GET /jobs/{id}` | İlan listesi ve detayı (her ilanda kullanıcının `pick` kararı) |
+| `POST /base-cv/demo` | Sentetik örnek Ana CV yükler; yalnızca Ana CV yoksa (kendi Ana CV'niz varsa 409, asla üzerine yazılmaz) |
+| `PUT /jobs/{id}/pick` | `{decision: "picked" \| "passed" \| ""}`: ilanı seçer, geçer veya kararı geri alır (kişiye özel) |
 | `GET /proxy` · `GET /proxy/stats` | Proxy havuzu durumu ve toplu istatistik |
 | `POST /proxy` · `DELETE /proxy/{url}` | Havuza proxy ekleme / çıkarma (panelden yönetim) |
 | `POST /proxy/{url}/validate` · `POST /proxy/health-check` | Tek proxy / tüm havuz sağlık kontrolü |
@@ -385,7 +458,7 @@ etkinse kendiliğinden devam eder, kapanırken durur.
 | Canlı çekim açık-kapalı | `AutoCollectConfig.live` — **canlı çekim için `SCRAPER_LIVE_ENABLED=true` da gerekir**; ortam anahtarı kapalıyken yalnızca kayıtlı ilanlar işlenir |
 | Analiz ve seçim açık-kapalı | `AutoCollectConfig.analyze` / `.select` |
 | Elle tetikleme | `POST /auto-collect/run` · panel "Şimdi Çalıştır" |
-| Çalışma geçmişi | `GET /auto-collect/runs` · `scrape_runs` tablosu |
+| Canlı kayıt geçmişi (Yönetim Paneli) | `GET /auto-collect/runs` · `scrape_runs` tablosu |
 | Kalıcı ayarlar | `app_settings` tablosu (`auto_collect` anahtarı) |
 | Seçim kararları | `job_selections` tablosu · `GET /selections` |
 
@@ -538,6 +611,137 @@ cv-uygulama/
 ├── pyproject.toml             Proje bilgisi ve pytest ayarları
 └── .env.example               Ayar şablonu (.env git'e girmez)
 ```
+
+## Google ve LinkedIn ile giriş
+
+Giriş ekranında **Google ile devam et** ve **LinkedIn ile devam et** düğmeleri bulunur. Bir
+sağlayıcının düğmesi, `.env` içine o sağlayıcının istemci kimliği ve sırrı girilince görünür.
+Girilmezse e-posta ve parolayla giriş her zamanki gibi çalışır.
+
+Nasıl çalışır:
+
+- Standart OpenID Connect yetkilendirme kodu akışı kullanılır. İstemci sırrı yalnızca sunucuda
+  kalır. Sağlayıcıdan yalnızca ad, e-posta, e-postanın doğrulanıp doğrulanmadığı ve kimlik
+  numarası okunur. Erişim anahtarı saklanmaz.
+- Sahte girişleri engellemek için tek kullanımlık, 10 dakika geçerli bir `state` değeri hem
+  sunucuda hem tarayıcı çerezinde tutulur ve ikisi eşleşmelidir. Google'da ayrıca PKCE kullanılır.
+- **Hesap eşleştirme:** Sağlayıcı hesabı daha önce bağlandıysa aynı hesap açılır. Bağlı değilse
+  ve sağlayıcının **doğruladığı** e-posta adresiyle kayıtlı bir hesap varsa, sağlayıcı hesabı ona
+  bağlanır. Hiç hesap yoksa (kayıtlar açıksa) yeni bir **kullanıcı** hesabı açılır. Doğrulanmamış
+  e-postayla giriş reddedilir.
+- Google/LinkedIn ile açılan hesabın parolası yoktur. Yönetici başvurusu ve yönetici modu parola
+  ister. Bu yüzden **Hesabım › Parola belirle** ile önce bir parola belirlenir.
+- Google/LinkedIn ile giriş hiçbir zaman doğrudan yönetici yetkisi vermez.
+
+**Google kurulumu** (ücretsiz):
+
+1. [Google Cloud Console](https://console.cloud.google.com/)'da bir proje oluşturun.
+2. **Google Auth Platform › Branding** bölümünde uygulama adını ve destek e-postasını girin.
+   **Audience** bölümünde *External* seçin. Uygulama "Testing" durumundayken yalnızca **Test
+   users** listesine eklediğiniz hesaplar giriş yapabilir. Herkese açmak için **Publish app**
+   kullanın. `openid`, `email` ve `profile` izinleri hassas olmadığından Google incelemesi
+   gerekmez.
+3. **Clients › Create client › Web application** oluşturun. **Authorized redirect URIs**
+   alanına şunları ekleyin:
+   - yerel: `http://localhost:5173/auth/oauth/google/callback`
+   - yayın: `https://<adresiniz>/auth/oauth/google/callback`
+4. Verilen değerleri `.env` dosyasına `GOOGLE_CLIENT_ID` ve `GOOGLE_CLIENT_SECRET` olarak yazın.
+   Uygulamayı yeniden başlatın.
+
+**LinkedIn kurulumu** (ücretsiz):
+
+1. [LinkedIn Developers](https://www.linkedin.com/developers/apps)'ta **Create app** seçin.
+   LinkedIn, uygulamanın bir **LinkedIn şirket sayfasına** bağlanmasını ister; yoksa önce bir
+   sayfa oluşturun.
+2. **Products** sekmesinde **Sign In with LinkedIn using OpenID Connect** ürününü ekleyin.
+3. **Auth** sekmesinde **Authorized redirect URLs** alanına
+   `http://localhost:5173/auth/oauth/linkedin/callback` ve yayın adresinizin karşılığını ekleyin.
+4. **Client ID** ve **Primary Client Secret** değerlerini `.env` dosyasına
+   `LINKEDIN_CLIENT_ID` ve `LINKEDIN_CLIENT_SECRET` olarak yazın.
+
+Yerelde uygulamayı `http://localhost:5173` adresinden açın; sağlayıcıya kaydettiğiniz adresle
+aynı olmalıdır. Başka bir adres kullanıyorsanız `OAUTH_REDIRECT_BASE` ile belirtin.
+
+**LinkedIn'den eğitim ve sertifika bilgisi neden çekilmiyor?** LinkedIn, herkese açık
+"Sign In with LinkedIn" ürününde yalnızca ad, e-posta ve profil fotoğrafı verir. Eğitim,
+deneyim, sertifika ve yetkinlik verileri yalnızca LinkedIn'in onayladığı iş ortaklığı
+programlarına açıktır. Bu verileri sağlayan "Member Data Portability" API'si yalnızca konumu
+AB/AET veya İsviçre olan üyeler için çalışır. LinkedIn sayfalarını otomatik okumak (scraping)
+kullanım koşullarına aykırıdır ve bu projede yapılmaz.
+
+## Dil modeli (ilana özel CV'nin yapay zekâyla yazılması)
+
+İlana özel CV ve kapak yazısı, tanımlıysa bir **dil modeliyle üretilir**. Model, Referans Ana
+CV'deki gerçek bilgileri ilana göre yeniden yazar ve sıralar. Doğrulama katmanı modelin Ana CV'de
+olmayan bir yetkinlik, deneyim veya kurum eklemesine izin vermez. Model tanımlı değilse ya da hata
+verirse deterministik yerel motor kullanılır. **CV & Kapak Yazısı** ekranının üstünde modelin durumu
+görünür; model hazırsa ana düğme **Dil modeliyle yaz** olur ve modelin hatası (ör. Ana CV'de olmayan
+bir yetkinlik yazması) açıkça gösterilir, sessizce şablona düşülmez.
+
+Herhangi bir **OpenAI uyumlu** servis çalışır. `.env` dosyasına ekleyin:
+
+| Servis | `LLM_BASE_URL` | `LLM_MODEL` örneği | `LLM_API_KEY` |
+|---|---|---|---|
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` | gerekli |
+| OpenRouter | `https://openrouter.ai/api/v1` | sağlayıcı/model adı | gerekli |
+| Groq | `https://api.groq.com/openai/v1` | servis listesindeki model | gerekli |
+| Ollama (yerel) | `http://localhost:11434/v1` | `llama3.1` | gerekmez |
+
+Eski `CROWDAI_*` adları da okunur; `LLM_*` tanımlıysa önceliklidir.
+
+### Ücretsiz yerel model: Ollama
+
+1. [ollama.com](https://ollama.com) adresinden Windows sürümünü kurun.
+2. Bir model indirin. 4 GB ekran kartı belleğinde Türkçe için küçük modeller uygundur:
+
+   ```powershell
+   ollama pull qwen2.5:3b
+   ```
+
+3. `.env` dosyasına ekleyin ve uygulamayı yeniden başlatın:
+
+   ```
+   LLM_BASE_URL=http://localhost:11434/v1
+   LLM_MODEL=qwen2.5:3b
+   ```
+
+Yerel model bir CV'yi bulut servislerinden yavaş yazar; bu yüzden yerel adreslerde zaman aşımı en az
+180 saniyedir (`LLM_TIMEOUT_SECONDS` ile değiştirilebilir).
+
+## E-posta gelen kutusu (IMAP)
+
+Üst menüde **Otomasyon › E-posta (IMAP)** ekranından kendi e-posta hesabınızı bağlarsınız.
+Bağlantı salt okunurdur ve her kullanıcı yalnızca kendi kutusunu görür. Uygulama iki iş yapar:
+
+1. **Başvuru yanıtları:** İşverenden gelen e-postaları başvurularınızla eşleştirir. Eşleştirmede
+   şirket adı, gönderen alan adı ve ilan başlığı kullanılır. Yanıtın türünü belirler: mülakat
+   daveti, olumsuz yanıt, başvuru alındı veya diğer.
+2. **İlan e-postaları:** Kariyer sitelerinin (Kariyer.net, LinkedIn, Indeed, İşin Olsun,
+   Eleman.net…) "size uygun ilanlar" e-postalarındaki ilanları listeye ekler (kaynak: `email`).
+   İlan sayfası çekilmez; yalnızca e-postadaki başlık ve bağlantı alınır.
+
+Güvenlik ve gizlilik:
+
+- Kutuda hiçbir şey değiştirilmez: e-postalar okunmuş işaretlenmez, silinmez, taşınmaz. E-posta
+  gönderilmez.
+- Bu iki türe girmeyen kişisel e-postalar kaydedilmez.
+- Parola veritabanında **şifreli** (Fernet) saklanır ve yanıtlarda dönmez. Anahtar
+  `APP_SECRET_KEY` değişkeninden ya da veri klasöründeki `.secret_key` dosyasından gelir.
+  Bu dosyayı silerseniz IMAP parolasını yeniden girmeniz gerekir.
+- Yalnızca 993 (SSL) ve 143 (STARTTLS) portlarına bağlanılır; parola düz metin gitmez.
+- Elle kontrol en fazla dakikada bir sunucuya bağlanır; otomatik kontrol aralığı en az 5 dakikadır.
+
+Gmail ve Outlook hesap parolası kabul etmez: 2 adımlı doğrulamayı açıp bir **uygulama parolası**
+oluşturun. Hızlı seçim düğmeleri sunucu adresini doldurur (`imap.gmail.com`,
+`outlook.office365.com`…).
+
+## Yayına alma (Render / Railway)
+
+Adım adım rehber: [docs/YAYIN.md](docs/YAYIN.md). Depoda hazır dosyalar:
+
+- `Dockerfile`: arayüzü derler ve FastAPI ile birlikte sunar.
+- `render.yaml`: Render Blueprint.
+- `railway.json`: Railway yapılandırması.
 
 ## CrowdAI hakkında
 

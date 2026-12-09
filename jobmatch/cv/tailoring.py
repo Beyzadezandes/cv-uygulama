@@ -491,13 +491,13 @@ def _crowdai_tailor(
     cv_text = str(data.get("tailored_cv_text") or "")
     cover_letter = str(data.get("cover_letter") or "")
     if not cv_text:
-        raise CrowdAIError("CrowdAI boş CV metni döndürdü.")
+        raise CrowdAIError("Dil modeli boş CV metni döndürdü.")
 
     integrity = _integrity_check(cv_text + "\n" + cover_letter, cv)
     dropped: List[str] = list(integrity.dropped_claims)
     if dropped:
         raise CrowdAIError(
-            "CrowdAI çıktısı Ana CV ile doğrulanamadı (uydurma yetkinlik): " + ", ".join(dropped)
+            "Dil modelinin yazdığı metin Ana CV ile doğrulanamadı (Ana CV’de olmayan yetkinlik): " + ", ".join(dropped)
         )
 
     # Yetenekler Ana CV'nin alt kümesi olmalı.
@@ -554,17 +554,17 @@ def build_tailored_cv(
                 used_provider = "crowdai"
                 model = client.settings.crowdai_model
                 if gap_skills and analysis is None:
-                    notes.append("CrowdAI bildirimi: " + ", ".join(gap_skills))
+                    notes.append("Dil modeli bildirimi: " + ", ".join(gap_skills))
             except CrowdAINotConfigured:
                 if provider == "crowdai":
                     raise
-                notes.append("CrowdAI yapılandırılmadı; yerel üretim kullanıldı.")
+                notes.append("Dil modeli ayarlı değil; şablonla üretildi.")
             except CrowdAIError as exc:
                 if provider == "crowdai":
                     raise
-                notes.append(f"CrowdAI üretimi doğrulanamadı, yerel üretime düşüldü: {exc}")
+                notes.append(f"Dil modeli üretimi doğrulanamadı, şablonla üretildi: {exc}")
         elif provider == "crowdai":
-            raise CrowdAINotConfigured("CROWDAI_API_KEY tanımlı değil.")
+            raise CrowdAINotConfigured("Dil modeli ayarlı değil: .env içinde LLM_BASE_URL ve LLM_MODEL (Ollama için anahtar gerekmez).")
 
     if structured is None:
         structured = TailoredCVStructured(

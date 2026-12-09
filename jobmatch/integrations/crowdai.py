@@ -78,8 +78,9 @@ class CrowdAIClient:
             timeout=self.settings.crowdai_timeout_seconds,
             transport=self._transport,
             headers={
-                "Authorization": f"Bearer {self.settings.crowdai_api_key}",
                 "Content-Type": "application/json",
+                # Yerel model sunucuları (Ollama vb.) anahtar istemez.
+                **({"Authorization": f"Bearer {self.settings.crowdai_api_key}"} if self.settings.crowdai_api_key else {}),
             },
         )
 
@@ -92,7 +93,7 @@ class CrowdAIClient:
     ) -> CrowdAIResponse:
         """Sistem + kullanıcı istemiyle JSON nesnesi üretir; geçersiz JSON'da yeniden dener."""
         if not self.configured:
-            raise CrowdAINotConfigured("CROWDAI_API_KEY / CROWDAI_BASE_URL tanımlı değil.")
+            raise CrowdAINotConfigured("Dil modeli tanımlı değil: .env içinde LLM_BASE_URL, LLM_MODEL ve LLM_API_KEY.")
 
         messages: List[Dict[str, str]] = [
             {"role": "system", "content": system_prompt},

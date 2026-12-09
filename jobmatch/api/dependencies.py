@@ -7,6 +7,7 @@ from typing import Optional
 from jobmatch.core.config import get_settings
 from jobmatch.automation.collector import AutoCollector
 from jobmatch.automation.digest import DigestScheduler
+from jobmatch.automation.inbox import InboxWatcher
 from jobmatch.sources.scraper import ScraperService
 from jobmatch.demo_data import seed_if_empty
 from jobmatch.core.storage import Storage
@@ -18,6 +19,7 @@ _storage: Optional[Storage] = None
 _scraper: Optional[ScraperService] = None
 _collector: Optional[AutoCollector] = None
 _digest: Optional[DigestScheduler] = None
+_inbox: Optional[InboxWatcher] = None
 _seeded = False
 
 
@@ -61,10 +63,21 @@ def get_digest() -> DigestScheduler:
         return _digest
 
 
+def get_inbox() -> InboxWatcher:
+    """Paylaşılan IMAP gelen kutusu izleyicisi."""
+    global _inbox
+    with _lock:
+        if _inbox is None:
+            _inbox = InboxWatcher(storage=get_storage())
+        return _inbox
+
+
 def reset_dependencies() -> None:
     """Testler için bağımlılıkları sıfırlar."""
-    global _storage, _scraper, _collector, _digest, _seeded
+    global _storage, _scraper, _collector, _digest, _inbox, _seeded
     with _lock:
+        if _inbox is not None:
+            _inbox.stop()
         if _collector is not None:
             _collector.stop()
         if _digest is not None:
@@ -75,4 +88,5 @@ def reset_dependencies() -> None:
         _scraper = None
         _collector = None
         _digest = None
+        _inbox = None
         _seeded = False

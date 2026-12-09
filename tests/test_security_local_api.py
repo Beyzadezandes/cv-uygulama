@@ -48,7 +48,9 @@ def test_dns_rebinding_host_is_rejected(client):
         assert client.get("/health", headers={"Host": host}).status_code == 400
 
 
-@pytest.mark.parametrize("origin", [UI, "http://localhost:5173", "http://127.0.0.1:8000"])
+@pytest.mark.parametrize(
+    "origin", [UI, "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:5175", "http://127.0.0.1:5174"]
+)
 def test_local_ui_still_works(client, origin):
     read = client.get("/base-cv", headers={"Origin": origin, "Host": "127.0.0.1:8000"})
     assert read.status_code == 200
@@ -85,3 +87,16 @@ def test_wildcard_in_env_is_ignored(monkeypatch):
     assert "http://127.0.0.1:5173" in settings.cors_allow_origins
     assert not any(o.startswith("ftp") for o in settings.cors_allow_origins)
     assert "*" not in settings.allowed_hosts and "ornek.local" in settings.allowed_hosts
+
+
+def test_vite_fallback_port_can_post(client):
+    """5173 doluyken Vite 5174/5175'e geçer: oradan gelen kayıt istekleri de çalışmalı."""
+    for origin in ("http://localhost:5174", "http://127.0.0.1:5175"):
+        response = client.post("/base-cv/parse", json={"text": "Ad Soyad"}, headers={"Origin": origin})
+        assert response.status_code == 200, (origin, response.text)
+
+
+@pytest.mark.parametrize("origin", ["http://localhost:3000", "http://127.0.0.1:5200", "http://evil.example:5174"])
+def test_other_local_ports_and_sites_stay_blocked(client, origin):
+    response = client.post("/base-cv/parse", json={"text": "Ad Soyad"}, headers={"Origin": origin})
+    assert response.status_code == 403

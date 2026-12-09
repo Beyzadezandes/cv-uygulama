@@ -23,7 +23,7 @@ import httpx
 
 from jobmatch.core.config import BASE_DIR, Settings, get_settings
 from jobmatch.core.models import DispatchLog, TailoredApplication
-from jobmatch.core.utils import new_id, utc_now
+from jobmatch.core.utils import display_path, new_id, utc_now
 
 #: Manuel portal akışında kullanıcıya gösterilen metin başlıkları.
 PORTAL_SECTIONS = (
@@ -123,7 +123,7 @@ def send_email(
             )
             return log
     else:
-        outbox_dir = BASE_DIR / "data" / "outbox"
+        outbox_dir = get_settings().data_dir / "outbox"
         outbox_dir.mkdir(parents=True, exist_ok=True)
         stamp = utc_now().replace(":", "-")
         target = outbox_dir / f"{stamp}_{application.id}.eml"
@@ -132,7 +132,7 @@ def send_email(
         status = "queued"
         payload = {
             "mode": "outbox",
-            "outbox_path": str(target.relative_to(BASE_DIR)),
+            "outbox_path": display_path(target),
             "subject": subject,
             "note": "SMTP yapılandırılmadığı için mesaj outbox klasörüne kaydedildi.",
         }
@@ -317,7 +317,7 @@ def manual_portal_log(application: TailoredApplication, *, apply_url: str, sourc
 
 def outbox_listing(limit: int = 50) -> List[Dict[str, Any]]:
     """Outbox klasöründeki mesajları listeler (panelde "bekleyen gönderimler")."""
-    outbox_dir = BASE_DIR / "data" / "outbox"
+    outbox_dir = get_settings().data_dir / "outbox"
     if not outbox_dir.exists():
         return []
     items: List[Dict[str, Any]] = []
@@ -326,14 +326,14 @@ def outbox_listing(limit: int = 50) -> List[Dict[str, Any]]:
             size = path.stat().st_size
         except OSError:
             size = 0
-        items.append({"name": path.name, "path": str(path.relative_to(BASE_DIR)), "size": size})
+        items.append({"name": path.name, "path": display_path(path), "size": size})
     return items
 
 
 def dump_outbox(name: str) -> Optional[str]:
     """Outbox mesajının içeriğini döndürür."""
     safe = Path(name).name
-    path = BASE_DIR / "data" / "outbox" / safe
+    path = get_settings().data_dir / "outbox" / safe
     if not path.exists():
         return None
     return path.read_text(encoding="utf-8", errors="replace")

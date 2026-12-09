@@ -29,7 +29,7 @@ from jobmatch.core.models import (
     EmailDigestStatus,
 )
 from jobmatch.core.storage import Storage
-from jobmatch.core.utils import utc_now
+from jobmatch.core.utils import display_path, utc_now
 
 DIGEST_CONFIG_KEY = "email_digest"
 DIGEST_STATE_KEY = "email_digest_state"
@@ -248,11 +248,11 @@ def deliver(message: EmailMessage, settings: Settings) -> Tuple[str, str]:
                 server.login(settings.smtp_user, settings.smtp_password)
             server.send_message(message)
         return "sent", ""
-    outbox_dir = BASE_DIR / "data" / "outbox"
+    outbox_dir = get_settings().data_dir / "outbox"
     outbox_dir.mkdir(parents=True, exist_ok=True)
     target = outbox_dir / f"{utc_now().replace(':', '-')}_ilan-ozeti.eml"
     target.write_bytes(message.as_bytes())
-    return "queued", str(target.relative_to(BASE_DIR))
+    return "queued", display_path(target)
 
 
 # --------------------------------------------------------------------------- #
@@ -431,6 +431,8 @@ class DigestScheduler:
                         state["sent_job_ids"] = remembered[-MAX_REMEMBERED_IDS:]
                         state["last_sent_at"] = self.now_local(config).replace(microsecond=0).isoformat()
 
+            if result.status == "failed":
+                self.storage.add_notification("error", "email", "E-posta özeti gönderilemedi", result.message)
             if slot:
                 state["last_slot"] = slot
             state["last_result"] = result.message

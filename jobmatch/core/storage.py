@@ -220,13 +220,70 @@ CREATE TABLE IF NOT EXISTS job_user_status (
     PRIMARY KEY (user_id, job_id),
     FOREIGN KEY (job_id) REFERENCES job_postings(id) ON DELETE CASCADE
 );
+
+-- Geliştiricilere (admin) giden sistem bildirimleri: hatalar, güvenlik olayları vb.
+-- Aynı bildirim kısa sürede tekrarlanırsa yeni satır yerine sayaç artar.
+CREATE TABLE IF NOT EXISTS notifications (
+    id          TEXT PRIMARY KEY,
+    level       TEXT NOT NULL DEFAULT 'info',
+    category    TEXT NOT NULL DEFAULT 'system',
+    title       TEXT NOT NULL DEFAULT '',
+    message     TEXT NOT NULL DEFAULT '',
+    count       INTEGER NOT NULL DEFAULT 1,
+    created_at  TEXT NOT NULL DEFAULT '',
+    last_at     TEXT NOT NULL DEFAULT '',
+    read_at     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_last ON notifications(last_at);
+
+-- IMAP gelen kutusundan eşleşen iletiler (kişiye özel). Yalnızca başvuru yanıtları ve
+-- ilan bildirimi e-postaları saklanır; diğer kişisel e-postalar kaydedilmez.
+CREATE TABLE IF NOT EXISTS inbox_messages (
+    id              TEXT PRIMARY KEY,
+    user_id         TEXT NOT NULL DEFAULT '',
+    message_id      TEXT NOT NULL DEFAULT '',
+    kind            TEXT NOT NULL DEFAULT 'reply',
+    category        TEXT NOT NULL DEFAULT 'other',
+    from_name       TEXT NOT NULL DEFAULT '',
+    from_addr       TEXT NOT NULL DEFAULT '',
+    subject         TEXT NOT NULL DEFAULT '',
+    snippet         TEXT NOT NULL DEFAULT '',
+    received_at     TEXT NOT NULL DEFAULT '',
+    application_id  TEXT NOT NULL DEFAULT '',
+    job_id          TEXT NOT NULL DEFAULT '',
+    jobs_added      INTEGER NOT NULL DEFAULT 0,
+    created_at      TEXT NOT NULL DEFAULT ''
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_user_msg ON inbox_messages(user_id, message_id);
+
+-- Kullanıcının ilanları tek tek incelerken verdiği karar: picked (seçtim) / passed (geçtim).
+CREATE TABLE IF NOT EXISTS job_picks (
+    user_id     TEXT NOT NULL,
+    job_id      TEXT NOT NULL,
+    decision    TEXT NOT NULL,
+    updated_at  TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (user_id, job_id),
+    FOREIGN KEY (job_id) REFERENCES job_postings(id) ON DELETE CASCADE
+);
+
+-- Google / LinkedIn ile giriş: sağlayıcıdaki kimlik (sub) bir hesaba bağlanır.
+-- Sağlayıcının erişim anahtarı saklanmaz; yalnızca kimlik eşleşmesi tutulur.
+CREATE TABLE IF NOT EXISTS user_identities (
+    provider    TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    user_id     TEXT NOT NULL,
+    email       TEXT NOT NULL DEFAULT '',
+    created_at  TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (provider, subject)
+);
+CREATE INDEX IF NOT EXISTS idx_identities_user ON user_identities(user_id);
 """
 
 #: Kullanıcıya özel tablolar ("" = henüz bir hesaba bağlanmamış eski veri).
 USER_SCOPED_TABLES = ("base_cv", "job_analyses", "job_selections", "tailored_applications", "dispatch_logs")
 
 #: Kullanıcıya özel ayar anahtarları (``anahtar@kullanıcı`` olarak saklanır).
-USER_SCOPED_SETTINGS = frozenset({"email_digest", "email_digest_state"})
+USER_SCOPED_SETTINGS = frozenset({"email_digest", "email_digest_state", "imap", "imap_state"})
 
 #: Eski veritabanlarına sonradan eklenen sütunlar: (tablo, sütun, tanım).
 #: `CREATE TABLE IF NOT EXISTS` var olan tabloya sütun eklemez; bu liste eksikleri tamamlar.
@@ -243,6 +300,13 @@ _MIGRATIONS = (
     ("job_selections", "user_id", "TEXT NOT NULL DEFAULT ''"),
     ("tailored_applications", "user_id", "TEXT NOT NULL DEFAULT ''"),
     ("dispatch_logs", "user_id", "TEXT NOT NULL DEFAULT ''"),
+    ("sessions", "admin_until", "TEXT NOT NULL DEFAULT ''"),
+    # Uygulama sahibi: yönetici başvurularını yalnızca o onaylar.
+    ("users", "is_owner", "INTEGER NOT NULL DEFAULT 0"),
+    # Yönetici başvurusu: '' (yok) | 'pending' (onay bekliyor) | 'rejected' (reddedildi).
+    ("users", "admin_request", "TEXT NOT NULL DEFAULT ''"),
+    ("users", "admin_request_at", "TEXT NOT NULL DEFAULT ''"),
+    ("users", "admin_request_note", "TEXT NOT NULL DEFAULT ''"),
 )
 
 _JSON_FIELDS = {
@@ -303,6 +367,13 @@ class Storage:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         for table in USER_SCOPED_TABLES:
             self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_user ON {table}(user_id)")
+        # Sahip özelliği sonradan eklendi: sahibi olmayan veritabanında en eski
+        # geliştirici hesabı sahip olur.
+        if not self._conn.execute("SELECT 1 FROM users WHERE is_owner = 1 LIMIT 1").fetchone():
+            self._conn.execute(
+                "UPDATE users SET is_owner = 1 WHERE id = ("
+                "SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC, rowid ASC LIMIT 1)"
+            )
         # Mevcut ilanlar için görülme tarihini oluşturma tarihiyle doldur.
         self._conn.execute(
             "UPDATE job_postings SET last_seen_at = created_at WHERE last_seen_at = '' AND created_at != ''"
@@ -812,6 +883,10 @@ class Storage:
     # ------------------------------------------------------------------- #
     def upsert_generated_cv(self, record: GeneratedCV) -> GeneratedCV:
         record.user_id = current_user_id()
+        if record.status == "failed":
+            self.add_notification(
+                "error", "pdf", "CV PDF'i üretilemedi", f"{record.company} – {record.job_title}: {record.error}"
+            )
         if self._select("generated_cvs", "id = ?", (record.id,)):
             payload = record.model_dump()
             payload["updated_at"] = record.updated_at or utc_now()
@@ -845,11 +920,24 @@ class Storage:
     # ------------------------------------------------------------------- #
     def insert_dispatch_log(self, log: DispatchLog) -> DispatchLog:
         self._insert("dispatch_logs", {**log.model_dump(), "user_id": current_user_id()})
+        if log.delivery_status == "failed":
+            self._notify_dispatch_failure(log)
         return log
 
     def update_dispatch_log(self, log: DispatchLog) -> DispatchLog:
         self._update("dispatch_logs", log.model_dump())
+        if log.delivery_status == "failed":
+            self._notify_dispatch_failure(log)
         return log
+
+    def _notify_dispatch_failure(self, log: DispatchLog) -> None:
+        detail = log.response_payload.get("error") or log.response_payload.get("detail") or ""
+        self.add_notification(
+            "error",
+            "dispatch",
+            "Başvuru aktarımı başarısız",
+            f"Kanal: {log.channel}. Hedef: {log.recipient_or_endpoint or '—'}. {detail}".strip(),
+        )
 
     def list_dispatch_logs(
         self,
@@ -949,6 +1037,13 @@ class Storage:
     # ------------------------------------------------------------------ #
     def insert_scrape_run(self, run: "ScrapeRunView") -> "ScrapeRunView":
         self._insert("scrape_runs", run.model_dump())
+        if run.status in {"failed", "partial"} and run.errors:
+            self.add_notification(
+                "error" if run.status == "failed" else "warning",
+                "collector",
+                "İlan toplama turu başarısız" if run.status == "failed" else "İlan toplama turunda hata",
+                "; ".join(run.errors[:3]),
+            )
         return run
 
     def list_scrape_runs(self, limit: int = 50) -> List["ScrapeRunView"]:
@@ -1072,8 +1167,115 @@ class Storage:
         with self._cursor() as cursor:
             return int(cursor.execute(sql).fetchone()[0])
 
+    # ------------------------------------------------------------------ #
+    # İlan seçimi (kullanıcının kendi kararı)
+    # ------------------------------------------------------------------ #
+    def set_job_pick(self, job_id: str, decision: str) -> bool:
+        """Etkin kullanıcının ilan kararını yazar; boş karar kaydı siler. İlan yoksa False."""
+        with self._cursor() as cursor:
+            if cursor.execute("SELECT 1 FROM job_postings WHERE id = ?", (job_id,)).fetchone() is None:
+                return False
+            if not decision:
+                cursor.execute(
+                    "DELETE FROM job_picks WHERE user_id = ? AND job_id = ?", (current_user_id(), job_id)
+                )
+            else:
+                cursor.execute(
+                    "INSERT INTO job_picks (user_id, job_id, decision, updated_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(user_id, job_id) DO UPDATE SET decision = excluded.decision, "
+                    "updated_at = excluded.updated_at",
+                    (current_user_id(), job_id, decision, utc_now()),
+                )
+        return True
+
+    def job_picks_map(self) -> Dict[str, Dict[str, str]]:
+        """Etkin kullanıcının kararları: {ilan_id: {"decision": ..., "updated_at": ...}}."""
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                "SELECT job_id, decision, updated_at FROM job_picks WHERE user_id = ?", (current_user_id(),)
+            ).fetchall()
+        return {row[0]: {"decision": row[1], "updated_at": row[2]} for row in rows}
+
+    # ------------------------------------------------------------------ #
+    # Dış sağlayıcı kimlikleri (Google / LinkedIn ile giriş)
+    # ------------------------------------------------------------------ #
+    def get_identity(self, provider: str, subject: str) -> Optional[Dict[str, Any]]:
+        with self._cursor() as cursor:
+            row = cursor.execute(
+                "SELECT * FROM user_identities WHERE provider = ? AND subject = ?", (provider, subject)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def link_identity(self, provider: str, subject: str, user_id: str, email: str, created_at: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute(
+                "INSERT OR REPLACE INTO user_identities (provider, subject, user_id, email, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (provider, subject, user_id, email, created_at),
+            )
+
+    def list_identities(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                "SELECT provider, email, created_at FROM user_identities WHERE user_id = ? ORDER BY created_at",
+                (user_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    # ------------------------------------------------------------------ #
+    # Gelen kutusu (IMAP)
+    # ------------------------------------------------------------------ #
+    def insert_inbox_message(self, row: Dict[str, Any]) -> bool:
+        """İletiyi etkin kullanıcıya kaydeder; aynı ileti daha önce kaydedildiyse False."""
+        data = {**row, "user_id": current_user_id()}
+        columns = ", ".join(data)
+        marks = ", ".join(f":{key}" for key in data)
+        with self._cursor() as cursor:
+            cursor.execute(f"INSERT OR IGNORE INTO inbox_messages ({columns}) VALUES ({marks})", data)
+            return cursor.rowcount > 0
+
+    def list_inbox_messages(self, limit: int = 50, kind: str = "") -> List[Dict[str, Any]]:
+        sql = "SELECT * FROM inbox_messages WHERE user_id = ?"
+        params: List[Any] = [current_user_id()]
+        if kind:
+            sql += " AND kind = ?"
+            params.append(kind)
+        sql += " ORDER BY received_at DESC, created_at DESC LIMIT ?"
+        params.append(max(1, min(limit, 500)))
+        with self._cursor() as cursor:
+            return [dict(row) for row in cursor.execute(sql, params).fetchall()]
+
+    def count_inbox_messages(self) -> Dict[str, int]:
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                "SELECT kind, COUNT(*) FROM inbox_messages WHERE user_id = ? GROUP BY kind", (current_user_id(),)
+            ).fetchall()
+        return {row[0]: int(row[1]) for row in rows}
+
+    def count_owners(self) -> int:
+        with self._cursor() as cursor:
+            return int(cursor.execute("SELECT COUNT(*) FROM users WHERE is_owner = 1").fetchone()[0])
+
+    def list_admin_requests(self) -> List[Dict[str, Any]]:
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                "SELECT * FROM users WHERE admin_request = 'pending' ORDER BY admin_request_at ASC"
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def update_user(self, user_id: str, **fields: Any) -> Optional[Dict[str, Any]]:
-        allowed = {"display_name", "password_hash", "role", "is_active", "last_login_at", "email"}
+        allowed = {
+            "display_name",
+            "password_hash",
+            "role",
+            "is_active",
+            "last_login_at",
+            "email",
+            "is_owner",
+            "admin_request",
+            "admin_request_at",
+            "admin_request_note",
+        }
         values = {key: value for key, value in fields.items() if key in allowed}
         if values:
             assignments = ", ".join(f"{key} = :{key}" for key in values)
@@ -1088,6 +1290,9 @@ class Storage:
                 cursor.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
             cursor.execute("DELETE FROM generated_cvs WHERE user_id = ?", (user_id,))
             cursor.execute("DELETE FROM job_user_status WHERE user_id = ?", (user_id,))
+            cursor.execute("DELETE FROM inbox_messages WHERE user_id = ?", (user_id,))
+            cursor.execute("DELETE FROM user_identities WHERE user_id = ?", (user_id,))
+            cursor.execute("DELETE FROM job_picks WHERE user_id = ?", (user_id,))
             for key in USER_SCOPED_SETTINGS:
                 cursor.execute("DELETE FROM app_settings WHERE key = ?", (f"{key}@{user_id}",))
             cursor.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
@@ -1166,3 +1371,109 @@ class Storage:
         with self._cursor() as cursor:
             cursor.execute("DELETE FROM sessions WHERE expires_at <= ?", (utc_now(),))
             return cursor.rowcount
+
+    def set_session_admin_until(self, session_id: str, until: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute("UPDATE sessions SET admin_until = ? WHERE id = ?", (until, session_id))
+
+    # ------------------------------------------------------------------ #
+    # Geliştirici bildirimleri
+    # ------------------------------------------------------------------ #
+    #: Aynı başlıklı okunmamış bildirim bu süre içinde tekrarlanırsa sayaç artar.
+    NOTIFICATION_DEDUPE_SECONDS = 600
+    NOTIFICATION_KEEP = 500
+
+    def add_notification(self, level: str, category: str, title: str, message: str = "") -> None:
+        """Geliştiricilere bildirim ekler. Hiçbir zaman hata fırlatmaz (bildirim, asıl işi bozmamalı)."""
+        try:
+            now = utc_now()
+            message = (message or "")[:2000]
+            from datetime import datetime, timedelta
+
+            cutoff = (
+                datetime.fromisoformat(now) - timedelta(seconds=self.NOTIFICATION_DEDUPE_SECONDS)
+            ).isoformat()
+            with self._cursor() as cursor:
+                row = cursor.execute(
+                    "SELECT id FROM notifications WHERE title = ? AND category = ? AND read_at = '' "
+                    "AND last_at >= ? ORDER BY last_at DESC LIMIT 1",
+                    (title, category, cutoff),
+                ).fetchone()
+                if row is not None:
+                    cursor.execute(
+                        "UPDATE notifications SET count = count + 1, last_at = ?, message = ?, level = ? WHERE id = ?",
+                        (now, message, level, row[0]),
+                    )
+                    return
+                from jobmatch.core.utils import new_id
+
+                cursor.execute(
+                    "INSERT INTO notifications (id, level, category, title, message, created_at, last_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (new_id("ntf_"), level, category, title[:200], message, now, now),
+                )
+                cursor.execute(
+                    "DELETE FROM notifications WHERE id NOT IN "
+                    "(SELECT id FROM notifications ORDER BY last_at DESC LIMIT ?)",
+                    (self.NOTIFICATION_KEEP,),
+                )
+        except Exception:  # pragma: no cover - bildirim yazılamazsa asıl iş sürer
+            pass
+
+    def list_notifications(self, limit: int = 50, unread_only: bool = False) -> List[Dict[str, Any]]:
+        where = "WHERE read_at = ''" if unread_only else ""
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                f"SELECT * FROM notifications {where} ORDER BY last_at DESC, rowid DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def unread_notification_counts(self) -> Dict[str, int]:
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                "SELECT level, COUNT(*) FROM notifications WHERE read_at = '' GROUP BY level"
+            ).fetchall()
+        return {row[0]: int(row[1]) for row in rows}
+
+    def mark_notifications_read(self, notification_id: Optional[str] = None) -> int:
+        with self._cursor() as cursor:
+            if notification_id:
+                cursor.execute(
+                    "UPDATE notifications SET read_at = ? WHERE id = ? AND read_at = ''", (utc_now(), notification_id)
+                )
+            else:
+                cursor.execute("UPDATE notifications SET read_at = ? WHERE read_at = ''", (utc_now(),))
+            return cursor.rowcount
+
+    def clear_read_notifications(self) -> int:
+        with self._cursor() as cursor:
+            cursor.execute("DELETE FROM notifications WHERE read_at != ''")
+            return cursor.rowcount
+
+    # ------------------------------------------------------------------ #
+    # Geliştirici görünümü: tüm kullanıcıların etkinlikleri
+    # ------------------------------------------------------------------ #
+    def global_activity(self, limit: int = 30) -> List[Dict[str, Any]]:
+        """Bütün kullanıcıların son başvuru, CV PDF ve aktarım kayıtları (yalnızca özet bilgi)."""
+        sql = """
+            SELECT * FROM (
+                SELECT 'application' AS kind, a.updated_at AS at, a.user_id, a.approval_status AS status,
+                       j.title AS job_title, j.company AS company, '' AS detail
+                FROM tailored_applications a LEFT JOIN job_postings j ON j.id = a.job_id
+                UNION ALL
+                SELECT 'generated_cv', g.updated_at, g.user_id, g.status, g.job_title, g.company, g.error
+                FROM generated_cvs g
+                UNION ALL
+                SELECT 'dispatch', d.dispatched_at, d.user_id, d.delivery_status, j.title, j.company, d.channel
+                FROM dispatch_logs d
+                LEFT JOIN tailored_applications a ON a.id = d.application_id
+                LEFT JOIN job_postings j ON j.id = a.job_id
+            ) AS events
+            ORDER BY at DESC LIMIT ?
+        """
+        with self._cursor() as cursor:
+            rows = [dict(row) for row in cursor.execute(sql, (limit,)).fetchall()]
+            emails = {row[0]: row[1] for row in cursor.execute("SELECT id, email FROM users").fetchall()}
+        for row in rows:
+            row["user_email"] = emails.get(row["user_id"], "(hesaba bağlı değil)")
+        return rows

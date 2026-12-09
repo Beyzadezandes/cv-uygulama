@@ -163,6 +163,15 @@ class JobStatusUpdate(BaseModel):
     status: JobStatus
 
 
+PickDecision = Literal["picked", "passed", ""]
+
+
+class JobPickUpdate(BaseModel):
+    """İlanı tek tek incelerken verilen karar ("" kararı geri alır)."""
+
+    decision: PickDecision
+
+
 # --------------------------------------------------------------------------- #
 # 3) job_analyses
 # --------------------------------------------------------------------------- #
@@ -582,6 +591,9 @@ class JobPostingView(JobPosting):
     approval_status: Optional[ApprovalStatus] = None
     apply: Optional[ApplyLink] = None
     selection: Optional[SelectionSummary] = None
+    #: Kullanıcının kendi kararı: "" (incelenmedi) | "picked" (seçtim) | "passed" (geçtim).
+    pick: str = ""
+    picked_at: str = ""
 
 
 class JobDetail(BaseModel):
@@ -835,9 +847,20 @@ class UserPublic(BaseModel):
     email: str
     display_name: str = ""
     role: UserRole = "user"
+    #: Uygulama sahibi: yönetici başvurularını yalnızca o onaylar.
+    is_owner: bool = False
+    #: Yönetici başvurusu: "" | "pending" (onay bekliyor) | "rejected" (reddedildi).
+    admin_request: str = ""
+    admin_request_at: str = ""
+    admin_request_note: str = ""
     is_active: bool = True
+    #: Google / LinkedIn ile açılan hesabın henüz parolası yoksa False.
+    has_password: bool = True
     created_at: str = ""
     last_login_at: str = ""
+    #: Yönetici modu açık mı (Yönetim alanına parolayla yeniden girildi mi) ve ne zamana kadar.
+    admin_mode: bool = False
+    admin_until: str = ""
 
 
 class AdminUserView(UserPublic):
@@ -851,6 +874,10 @@ class AuthStatus(BaseModel):
 
     registration_open: bool
     has_admin: bool
+    #: Henüz uygulama sahibi yok: ilk yönetici kurulum koduyla belirlenir.
+    setup_required: bool = False
+    #: Yapılandırılmış dış giriş sağlayıcıları: [{"id": "google", "name": "Google"}, ...]
+    oauth_providers: List[Dict[str, str]] = Field(default_factory=list)
 
 
 class RegisterRequest(BaseModel):
@@ -859,9 +886,79 @@ class RegisterRequest(BaseModel):
     display_name: str = Field(default="", max_length=80)
 
 
+class AppExchangeRequest(BaseModel):
+    """Mobil uygulama: tarayıcıdaki Google/LinkedIn girişinden dönen kod + uygulamadaki doğrulayıcı."""
+
+    code: str = Field(min_length=10, max_length=200)
+    verifier: str = Field(min_length=43, max_length=128)
+
+
 class LoginRequest(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=256)
+    #: Giriş ekranındaki "Yönetici girişi": yalnızca geliştirici hesapları; doğrudan yönetici modunda açar.
+    admin: bool = False
+
+
+class AdminModeRequest(BaseModel):
+    password: str = Field(max_length=256)
+
+
+class AdminApplyRequest(BaseModel):
+    """Giriş ekranından yönetici başvurusu (oturum gerekmez; hesap bilgisiyle doğrulanır)."""
+
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)
+    #: Hesabı yoksa başvuruyla birlikte yeni hesap açılır.
+    create_account: bool = False
+    display_name: str = Field(default="", max_length=80)
+    note: str = Field(default="", max_length=300)
+    #: İlk yönetici için terminalde gösterilen kurulum kodu.
+    setup_code: str = Field(default="", max_length=40)
+
+
+class AdminRequestCreate(BaseModel):
+    """Oturum açmış kullanıcının (Hesabım) yönetici başvurusu."""
+
+    password: str = Field(max_length=256)
+    note: str = Field(default="", max_length=300)
+    setup_code: str = Field(default="", max_length=40)
+
+
+class AdminApplyResult(BaseModel):
+    status: Literal["approved", "pending"]
+    message: str
+    user: UserPublic
+
+
+class Notification(BaseModel):
+    id: str
+    level: Literal["info", "warning", "error"] = "info"
+    category: str = "system"
+    title: str = ""
+    message: str = ""
+    count: int = 1
+    created_at: str = ""
+    last_at: str = ""
+    read_at: str = ""
+
+
+class NotificationSummary(BaseModel):
+    unread: int = 0
+    errors: int = 0
+    warnings: int = 0
+    items: List[Notification] = Field(default_factory=list)
+
+
+class UserActivityEvent(BaseModel):
+    kind: Literal["application", "generated_cv", "dispatch"]
+    at: str = ""
+    user_id: str = ""
+    user_email: str = ""
+    status: str = ""
+    job_title: str = ""
+    company: str = ""
+    detail: str = ""
 
 
 class ProfileUpdate(BaseModel):
@@ -884,3 +981,68 @@ class AccountOverview(BaseModel):
     has_base_cv: bool = False
     applications: int = 0
     generated_cvs: int = 0
+    #: Bu hesaba bağlı dış giriş sağlayıcıları (ör. ["google", "linkedin"]).
+    linked_providers: List[str] = Field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- #
+# E-posta gelen kutusu (IMAP, salt okunur)
+# --------------------------------------------------------------------------- #
+InboxKind = Literal["reply", "job_alert"]
+InboxCategory = Literal["interview", "rejection", "received", "other", "alert"]
+
+
+class InboxSettings(BaseModel):
+    """Kullanıcının IMAP hesabı. Parola yanıtlarda asla dönmez; şifreli saklanır."""
+
+    enabled: bool = False
+    host: str = Field(default="", max_length=253)
+    port: int = 993
+    use_ssl: bool = True
+    username: str = Field(default="", max_length=254)
+    folder: str = Field(default="INBOX", max_length=120)
+    interval_minutes: int = Field(default=15, ge=5, le=1440)
+    track_replies: bool = True
+    import_job_alerts: bool = True
+
+
+class InboxSettingsUpdate(InboxSettings):
+    #: Boş bırakılırsa kayıtlı parola korunur.
+    password: str = Field(default="", max_length=512)
+
+
+class InboxMessage(BaseModel):
+    id: str
+    kind: InboxKind
+    category: InboxCategory
+    from_name: str = ""
+    from_addr: str = ""
+    subject: str = ""
+    snippet: str = ""
+    received_at: str = ""
+    application_id: str = ""
+    job_id: str = ""
+    job_title: str = ""
+    job_company: str = ""
+    jobs_added: int = 0
+    created_at: str = ""
+
+
+class InboxStatus(BaseModel):
+    settings: InboxSettings
+    has_password: bool = False
+    last_check_at: str = ""
+    last_result: str = ""
+    last_error: str = ""
+    next_check_at: str = ""
+    replies: int = 0
+    job_alerts: int = 0
+
+
+class InboxCheckResult(BaseModel):
+    ok: bool
+    message: str
+    scanned: int = 0
+    replies: int = 0
+    job_alerts: int = 0
+    jobs_added: int = 0

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from urllib.parse import urlparse
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -44,13 +45,34 @@ DEFAULT_SOURCES: Tuple[str, ...] = (
 #: API'ye erişebilecek ana makine adları (DNS rebinding koruması).
 DEFAULT_ALLOWED_HOSTS: Tuple[str, ...] = ("127.0.0.1", "localhost", "::1")
 
+#: Vite geliştirme sunucusunun kullanabileceği yerel portlar: 5173 doluysa (ör. önceki
+#: bir baslat.bat penceresi açık kaldıysa) Vite kendiliğinden 5174, 5175... portuna geçer;
+#: 4173 `vite preview` içindir. Yalnızca bu bilgisayarın adresleri (127.0.0.1/localhost).
+VITE_DEV_PORTS: Tuple[int, ...] = (*range(5173, 5200), 4173)
+
 #: API'yi tarayıcıdan kullanabilecek arayüz adresleri. "*" kabul edilmez.
 DEFAULT_ALLOWED_ORIGINS: Tuple[str, ...] = (
-    "http://127.0.0.1:5173",  # Vite geliştirme arayüzü
-    "http://localhost:5173",
+    # Vite geliştirme arayüzü (5173 ve dolu olduğunda geçtiği sonraki portlar)
+    *(f"http://{host}:{port}" for port in VITE_DEV_PORTS for host in ("127.0.0.1", "localhost")),
     "http://127.0.0.1:8000",  # FastAPI'nin sunduğu derlenmiş arayüz ve /docs
     "http://localhost:8000",
 )
+
+
+def public_url() -> str:
+    """Uygulamanın yayındaki adresi (https://...). Yerelde boştur.
+
+    Sırayla ``PUBLIC_URL``, Render'ın ``RENDER_EXTERNAL_HOSTNAME`` ve Railway'in
+    ``RAILWAY_PUBLIC_DOMAIN`` değişkenlerinden okunur.
+    """
+    explicit = _env("PUBLIC_URL").rstrip("/")
+    if explicit.startswith(("http://", "https://")):
+        return explicit
+    for name in ("RENDER_EXTERNAL_HOSTNAME", "RAILWAY_PUBLIC_DOMAIN"):
+        host = _env(name)
+        if host:
+            return f"https://{host}"
+    return ""
 
 
 def _origins() -> Tuple[str, ...]:
@@ -61,6 +83,8 @@ def _origins() -> Tuple[str, ...]:
     """
     extra = [o.strip().rstrip("/") for o in _env("CORS_ALLOW_ORIGINS").split(",")]
     extra = [o for o in extra if o and o != "*" and o.startswith(("http://", "https://"))]
+    if public_url():
+        extra.append(public_url())
     return tuple(dict.fromkeys([*DEFAULT_ALLOWED_ORIGINS, *extra]))
 
 
@@ -87,6 +111,11 @@ def _int(name: str, default: int, minimum: int | None = None, maximum: int | Non
     if maximum is not None:
         value = min(maximum, value)
     return value
+
+
+def _is_local_url(url: str) -> bool:
+    host = urlparse(url or "").hostname or ""
+    return host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
 
 
 def _float(name: str, default: float, minimum: float | None = None, maximum: float | None = None) -> float:
@@ -201,10 +230,36 @@ class Settings:
     auto_purge_demo: bool
     # Kullanıcı hesapları
     allow_registration: bool
+    #: Oturum çerezi yalnızca HTTPS üzerinden gönderilsin mi (yayında açık).
+    session_cookie_secure: bool = False
+    # Google / LinkedIn ile giriş (OpenID Connect). Kimlik bilgisi girilmeyen
+    # sağlayıcının düğmesi giriş ekranında gösterilmez.
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    linkedin_client_id: str = ""
+    linkedin_client_secret: str = ""
+    #: Geri dönüş adresinin kökü (ör. http://127.0.0.1:5173). Boşsa PUBLIC_URL,
+    #: o da yoksa isteğin geldiği yerel adres kullanılır.
+    oauth_redirect_base: str = ""
+
+    @property
+    def data_dir(self) -> Path:
+        """Kalıcı veri klasörü (veritabanının bulunduğu klasör): PDF'ler, outbox, yedekler."""
+        return Path(self.database_path).parent
+
+    @property
+    def llm_is_local(self) -> bool:
+        """Yerel model sunucusu (ör. Ollama, LM Studio): API anahtarı gerekmez."""
+        host = urlparse(self.crowdai_base_url).hostname or ""
+        return host in {"localhost", "127.0.0.1", "::1"} or host.endswith(".localhost")
 
     @property
     def crowdai_configured(self) -> bool:
-        return bool(self.crowdai_api_key and self.crowdai_base_url)
+        """Dil modeli (OpenAI uyumlu servis) kullanılabilir mi?"""
+        url = (self.crowdai_base_url or "").strip()
+        if not url or "crowdai.example" in url:  # şablondaki yer tutucu adres
+            return False
+        return bool(self.crowdai_api_key) or self.llm_is_local
 
 
 def load_settings() -> Settings:
@@ -219,12 +274,27 @@ def load_settings() -> Settings:
         seed_demo_data=_bool("SEED_DEMO_DATA", True),
         cors_allow_origins=_origins(),
         allowed_hosts=tuple(
-            dict.fromkeys([*DEFAULT_ALLOWED_HOSTS, *(h for h in _csv("ALLOWED_HOSTS", ()) if h != "*")])
+            dict.fromkeys(
+                [
+                    *DEFAULT_ALLOWED_HOSTS,
+                    *(h for h in _csv("ALLOWED_HOSTS", ()) if h != "*"),
+                    *([urlparse(public_url()).hostname or ""] if public_url() else []),
+                ]
+            )
         ),
-        crowdai_api_key=_env("CROWDAI_API_KEY"),
-        crowdai_base_url=_env("CROWDAI_BASE_URL", "https://api.crowdai.example/v1"),
-        crowdai_model=_env("CROWDAI_MODEL", "crowdai-default"),
-        crowdai_timeout_seconds=_float("CROWDAI_TIMEOUT_SECONDS", 45.0, 1.0),
+        # Dil modeli: herhangi bir OpenAI uyumlu servis (OpenAI, OpenRouter, Groq, Ollama...).
+        # LLM_* adları önceliklidir; eski CROWDAI_* adları da okunur.
+        crowdai_api_key=_env("LLM_API_KEY") or _env("CROWDAI_API_KEY"),
+        crowdai_base_url=_env("LLM_BASE_URL") or _env("CROWDAI_BASE_URL", "https://api.crowdai.example/v1"),
+        crowdai_model=_env("LLM_MODEL") or _env("CROWDAI_MODEL", "crowdai-default"),
+        # Yerel model (Ollama) bir CV'yi yazarken bulut servislerinden yavaştır: varsayılan 180 sn.
+        crowdai_timeout_seconds=(
+            _float("LLM_TIMEOUT_SECONDS", 180.0, 1.0)
+            if _env("LLM_TIMEOUT_SECONDS")
+            else max(180.0, _float("CROWDAI_TIMEOUT_SECONDS", 45.0, 1.0))
+            if _is_local_url(_env("LLM_BASE_URL") or _env("CROWDAI_BASE_URL"))
+            else _float("CROWDAI_TIMEOUT_SECONDS", 45.0, 1.0)
+        ),
         crowdai_max_retries=_int("CROWDAI_MAX_RETRIES", 2, 0, 5),
         crowdai_temperature=_float("CROWDAI_TEMPERATURE", 0.1, 0.0, 2.0),
         crowdai_json_mode=_bool("CROWDAI_JSON_MODE", True),
@@ -287,6 +357,12 @@ def load_settings() -> Settings:
         auto_collect_run_on_start=_bool("AUTO_COLLECT_RUN_ON_START", True),
         auto_purge_demo=_bool("AUTO_PURGE_DEMO", True),
         allow_registration=_bool("ALLOW_REGISTRATION", True),
+        session_cookie_secure=_bool("SESSION_COOKIE_SECURE", public_url().startswith("https://")),
+        google_client_id=_env("GOOGLE_CLIENT_ID"),
+        google_client_secret=_env("GOOGLE_CLIENT_SECRET"),
+        linkedin_client_id=_env("LINKEDIN_CLIENT_ID"),
+        linkedin_client_secret=_env("LINKEDIN_CLIENT_SECRET"),
+        oauth_redirect_base=_env("OAUTH_REDIRECT_BASE").rstrip("/"),
     )
 
 

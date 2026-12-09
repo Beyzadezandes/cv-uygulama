@@ -14,6 +14,9 @@ from jobmatch.core.models import BaseCV, BaseCVParseRequest, BaseCVUpdate
 from jobmatch.cv.parser import CvFileError, base_cv_to_text, extract_cv_text, parse_cv_text
 from jobmatch.core.storage import Storage
 
+#: Bir CV dosyası için üst sınır (bellek ve ayrıştırma süresini korur).
+MAX_CV_UPLOAD_BYTES = 10 * 1024 * 1024
+
 router = APIRouter(tags=["base-cv"])
 
 
@@ -67,7 +70,9 @@ async def upload_base_cv(file: UploadFile = File(...)) -> BaseCV:
     Sonuç **kaydedilmez**: kullanıcı panelde kontrol edip `PUT /base-cv` ile
     kaydeder. Böylece hatalı ayrıştırma Referans Ana CV'yi sessizce ezmez.
     """
-    raw = await file.read()
+    raw = await file.read(MAX_CV_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_CV_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="CV dosyası en fazla 10 MB olabilir.")
     try:
         text = extract_cv_text(file.filename or "", raw)
     except CvFileError as exc:
@@ -95,3 +100,30 @@ def get_base_cv_skills(storage: Storage = Depends(get_storage)) -> List[str]:
     if cv is None:
         return []
     return skill_names(base_cv_to_text(cv))
+
+
+@router.post(
+    "/base-cv/demo",
+    response_model=BaseCV,
+    summary="Sentetik örnek Ana CV yükler (yalnızca Ana CV yoksa)",
+)
+def load_demo_base_cv(storage: Storage = Depends(get_storage)) -> BaseCV:
+    """İlk kurulum rehberindeki "Demo CV kullan" düğmesi.
+
+    Kullanıcının kendi Referans Ana CV'si varsa **asla** üzerine yazılmaz (409).
+    Yüklenen kayıt "Demo verisi" olarak işaretlidir; kullanıcı kendi CV'sini
+    yükleyip kaydettiğinde demo işareti kalkar.
+    """
+    from jobmatch.demo_data import DEMO_BASE_CV
+
+    existing = storage.get_base_cv("base")
+    if existing is not None and not existing.is_demo:
+        raise HTTPException(
+            status_code=409,
+            detail="Referans Ana CV'niz zaten tanımlı; örnek CV onun yerine yüklenmez.",
+        )
+    demo = DEMO_BASE_CV.model_copy(deep=True)
+    demo.id = "base"
+    demo.is_reference = True
+    demo.is_demo = True
+    return storage.save_base_cv(demo)

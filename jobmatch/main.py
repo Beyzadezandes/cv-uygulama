@@ -14,26 +14,30 @@ Arayüz: geliştirmede http://127.0.0.1:5173 (Vite); `ui/dist` derlenmişse `/` 
 """
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from typing import Any, Dict
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from jobmatch.api.dependencies import get_collector, get_digest, get_settings, get_storage
+from jobmatch.integrations.crowdai import CrowdAIError, CrowdAINotConfigured
+from jobmatch.api.dependencies import get_collector, get_digest, get_inbox, get_settings, get_storage
 from jobmatch.api.auth_deps import require_user
-from jobmatch.api.security import LocalOnlyMiddleware
+from jobmatch.api.security import LocalOnlyMiddleware, SecurityHeadersMiddleware
 from jobmatch.api.routers import (
     admin,
     analysis,
     approval,
     auth,
+    notifications,
     automation,
     base_cv,
     digest,
     generated_cvs,
+    inbox,
     jobs,
     logs,
     system,
@@ -59,6 +63,37 @@ kullanıcı onayı sonrası gerçekleştiren uçtan uca otomasyon API'si.
 """
 
 
+def _announce_setup_code(storage) -> None:
+    """Henüz uygulama sahibi yoksa tek kullanımlık kurulum kodunu terminale yazar.
+
+    Kod yalnızca uygulamanın çalıştığı bilgisayarın terminalinde görünür; ilk yönetici
+    giriş ekranındaki "Yönetici başvurusu" formuna bu kodu girerek onaylanır.
+    """
+    from jobmatch.core import auth
+
+    try:
+        if not auth.setup_required(storage):
+            return
+        code = auth.issue_setup_code(storage)
+    except Exception:  # pragma: no cover - kod üretilemese de uygulama açılsın
+        return
+    line = "=" * 64
+    message = [
+        "",
+        line,
+        f"  YÖNETİCİ KURULUM KODU: {code}",
+        "  Giriş ekranı > Yönetici girişi > Yönetici başvurusu formuna girin.",
+        f"  Bu kodla onaylanan ilk hesap uygulamanın sahibi olur ({auth.SETUP_CODE_HOURS} saat geçerli).",
+        line,
+        "",
+    ]
+    text = os.linesep.join(message)
+    try:
+        print(text, flush=True)
+    except UnicodeEncodeError:  # Türkçe karakter basamayan konsollar: kod yine görünsün
+        print(text.encode("ascii", "replace").decode("ascii"), flush=True)
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
 
@@ -66,7 +101,8 @@ def create_app() -> FastAPI:
     async def lifespan(_: FastAPI):
         # Veritabanını hazırlar, (varsa) demo veriyi yükler ve otomatik ilan
         # toplayıcıyı etkinse başlatır.
-        get_storage()
+        storage = get_storage()
+        _announce_setup_code(storage)
         collector = get_collector()
         try:
             collector.start()
@@ -77,11 +113,19 @@ def create_app() -> FastAPI:
             digest_scheduler.start()
         except Exception:  # pragma: no cover
             pass
+        inbox_watcher = get_inbox()
+        try:
+            # IMAP izleyici yalnızca en az bir kullanıcı kutusunu açtıysa çalışır.
+            if inbox_watcher.any_enabled():
+                inbox_watcher.start()
+        except Exception:  # pragma: no cover
+            pass
         try:
             yield
         finally:
             collector.stop()
             digest_scheduler.stop()
+            inbox_watcher.stop()
 
     app = FastAPI(
         title="JobMatch & ATS Otomasyon API",
@@ -115,6 +159,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type"],
     )
+    app.add_middleware(SecurityHeadersMiddleware, hsts=settings.session_cookie_secure)
     # En dışta çalışır: yabancı Host (DNS rebinding) ve yabancı site (CSRF) isteklerini reddeder.
     app.add_middleware(
         LocalOnlyMiddleware,
@@ -125,9 +170,32 @@ def create_app() -> FastAPI:
     # Giriş/kayıt uçları herkese açıktır; diğer tüm uçlar oturum ister ve kullanıcının
     # yalnızca kendi verisini görmesini sağlar. Yönetim uçları ek olarak admin rolü ister.
     app.include_router(auth.router)
+    app.include_router(notifications.router)
     signed_in = [Depends(require_user)]
-    for module in (jobs, analysis, tailoring, approval, logs, base_cv, system, automation, digest, generated_cvs, admin):
+    for module in (jobs, analysis, tailoring, approval, logs, base_cv, system, automation, digest, generated_cvs, inbox, admin):
         app.include_router(module.router, dependencies=signed_in)
+
+    @app.exception_handler(CrowdAIError)
+    async def llm_error(request: Request, exc: CrowdAIError) -> JSONResponse:
+        # Dil modeli ayarlı değil (503) ya da yanıtı kullanılamadı (502): kullanıcı ne olduğunu görür.
+        status = 503 if isinstance(exc, CrowdAINotConfigured) else 502
+        return JSONResponse(status_code=status, content={"detail": str(exc)[:500] or "Dil modeli yanıt vermedi."})
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:
+        # Beklenmeyen hatalar geliştiricilere bildirim olarak düşer; kullanıcıya iç ayrıntı gösterilmez.
+        get_storage().add_notification(
+            "error",
+            "server",
+            f"Sunucu hatası: {request.method} {request.url.path}",
+            f"{type(exc).__name__}: {exc}",
+        )
+        return JSONResponse(status_code=500, content={"detail": "Beklenmeyen bir sunucu hatası oluştu."})
+
+    @app.get("/healthz", include_in_schema=False)
+    def healthz() -> Dict[str, str]:
+        """Barındırma platformunun sağlık denetimi: oturum gerektirmez, veri içermez."""
+        return {"status": "ok"}
 
     @app.get("/api", include_in_schema=False)
     def api_root() -> Dict[str, Any]:
@@ -175,7 +243,24 @@ def create_app() -> FastAPI:
         icon = UI_DIST / "favicon.ico"
         if icon.exists():
             return FileResponse(str(icon))
-        return JSONResponse(status_code=204, content=None)
+        return Response(status_code=204)  # gövdesiz yanıt (204 gövde taşıyamaz)
+
+    # Marka dosyaları (ui/public → ui/dist): logo ve sekme simgesi. Sabit liste: yol girdisi alınmaz.
+    def _brand_file(name: str) -> Any:
+        path = UI_DIST / name
+        return FileResponse(str(path)) if path.exists() else Response(status_code=404)
+
+    @app.get("/logo.png", include_in_schema=False)
+    def brand_logo() -> Any:
+        return _brand_file("logo.png")
+
+    @app.get("/favicon.png", include_in_schema=False)
+    def brand_favicon() -> Any:
+        return _brand_file("favicon.png")
+
+    @app.get("/apple-touch-icon.png", include_in_schema=False)
+    def brand_touch_icon() -> Any:
+        return _brand_file("apple-touch-icon.png")
 
     return app
 

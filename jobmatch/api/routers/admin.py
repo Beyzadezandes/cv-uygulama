@@ -16,12 +16,13 @@ from typing import Any, Dict, List, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from jobmatch.api.auth_deps import require_admin
+from jobmatch.api.auth_deps import OWNER_ONLY, require_admin, require_owner
 from jobmatch.api.dependencies import get_settings, get_storage
 from jobmatch.core import auth
 from jobmatch.core.config import BASE_DIR
 from jobmatch.core.context import user_scope
 from jobmatch.core.models import (
+    UserActivityEvent,
     AdminUserUpdate,
     AdminUserView,
     OkResponse,
@@ -222,7 +223,7 @@ def overview(storage: Storage = Depends(get_storage)) -> AdminOverview:
         demo_jobs=storage.demo_job_count(),
         folders=[
             _folder("generated_cvs", "Üretilen CV PDF'leri", data_dir / "generated_cvs"),
-            _folder("outbox", "Outbox (gönderilmeyen e-postalar)", BASE_DIR / "data" / "outbox"),
+            _folder("outbox", "Outbox (gönderilmeyen e-postalar)", data_dir / "outbox"),
             _folder("backups", "Veritabanı yedekleri", data_dir / BACKUP_DIR_NAME),
         ],
         backups=_backups(storage),
@@ -287,6 +288,14 @@ def _target(storage: Storage, user_id: str) -> Dict[str, Any]:
     return user
 
 
+def _guard_admin_target(me: Dict[str, Any], target: Dict[str, Any]) -> None:
+    """Yöneticiler üzerinde (rol, durum, silme) yalnızca sahip işlem yapabilir; sahibe kimse dokunamaz."""
+    if target.get("is_owner"):
+        raise HTTPException(status_code=400, detail="Uygulama sahibinin hesabı değiştirilemez veya silinemez.")
+    if target["role"] == auth.ROLE_ADMIN and not me.get("is_owner"):
+        raise HTTPException(status_code=403, detail=OWNER_ONLY)
+
+
 def _guard_last_admin(storage: Storage, target: Dict[str, Any]) -> None:
     if target["role"] == auth.ROLE_ADMIN and target["is_active"] and storage.count_admins() <= 1:
         raise HTTPException(status_code=400, detail="Son etkin geliştirici hesabı değiştirilemez veya silinemez.")
@@ -307,6 +316,9 @@ def update_user(
     target = _target(storage, user_id)
     if target["id"] == me["id"]:
         raise HTTPException(status_code=400, detail="Kendi rolünüzü veya durumunuzu buradan değiştiremezsiniz.")
+    _guard_admin_target(me, target)
+    if payload.role == auth.ROLE_ADMIN and target["role"] != auth.ROLE_ADMIN and not me.get("is_owner"):
+        raise HTTPException(status_code=403, detail="Yönetici yetkisini yalnızca uygulama sahibi verebilir.")
     demote = payload.role == auth.ROLE_USER and target["role"] == auth.ROLE_ADMIN
     deactivate = payload.is_active is False and target["is_active"]
     if demote or deactivate:
@@ -314,6 +326,8 @@ def update_user(
     fields: Dict[str, Any] = {}
     if payload.role is not None:
         fields["role"] = payload.role
+        if payload.role == auth.ROLE_ADMIN:
+            fields["admin_request"] = ""
     if payload.is_active is not None:
         fields["is_active"] = 1 if payload.is_active else 0
     updated = storage.update_user(user_id, **fields) or target
@@ -330,6 +344,7 @@ def delete_user(
     target = _target(storage, user_id)
     if target["id"] == me["id"]:
         raise HTTPException(status_code=400, detail="Kendi hesabınızı buradan silemezsiniz.")
+    _guard_admin_target(me, target)
     _guard_last_admin(storage, target)
     from jobmatch.cv import generated_cvs as gcv
 
@@ -341,3 +356,38 @@ def delete_user(
                 pass
     storage.delete_user(user_id)
     return OkResponse(message=f"{target['email']} hesabı ve kişisel verileri silindi.")
+
+
+@router.get("/activity", response_model=List[UserActivityEvent], summary="Tüm kullanıcıların son etkinlikleri")
+def activity(limit: int = 30, storage: Storage = Depends(get_storage)) -> List[UserActivityEvent]:
+    return [UserActivityEvent(**row) for row in storage.global_activity(max(1, min(limit, 200)))]
+
+
+# --------------------------------------------------------------------------- #
+# Yönetici başvuruları (onay yalnızca uygulama sahibinde)
+# --------------------------------------------------------------------------- #
+@router.get("/admin-requests", response_model=List[AdminUserView], summary="Onay bekleyen yönetici başvuruları")
+def admin_requests(storage: Storage = Depends(get_storage)) -> List[AdminUserView]:
+    return [_user_view(storage, user) for user in storage.list_admin_requests()]
+
+
+def _decide(storage: Storage, owner: Dict[str, Any], user_id: str, approve: bool) -> AdminUserView:
+    try:
+        updated = auth.decide_admin_request(storage, owner, user_id, approve)
+    except auth.AuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    return _user_view(storage, updated)
+
+
+@router.post("/admin-requests/{user_id}/approve", response_model=AdminUserView, summary="Yönetici başvurusunu onaylar")
+def approve_admin_request(
+    user_id: str, owner: Dict[str, Any] = Depends(require_owner), storage: Storage = Depends(get_storage)
+) -> AdminUserView:
+    return _decide(storage, owner, user_id, True)
+
+
+@router.post("/admin-requests/{user_id}/reject", response_model=AdminUserView, summary="Yönetici başvurusunu reddeder")
+def reject_admin_request(
+    user_id: str, owner: Dict[str, Any] = Depends(require_owner), storage: Storage = Depends(get_storage)
+) -> AdminUserView:
+    return _decide(storage, owner, user_id, False)

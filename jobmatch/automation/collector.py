@@ -156,6 +156,7 @@ class AutoCollector:
                 self.run_once(trigger="auto")
             except Exception as exc:  # pragma: no cover - döngü kırılmamalı
                 self._last_error = str(exc)
+                self.storage.add_notification("error", "collector", "Otomatik toplama çöktü", str(exc))
             finally:
                 self._schedule_next()
 

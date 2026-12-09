@@ -14,3 +14,7 @@ data/
 ui/node_modules/
 ui/dist/
 ui/*.tsbuildinfo
+
+# Claude Code yetenekleri (GitHub depolarından indirildi; depoya eklenmez)
+.claude/skills/
+.claude/agents/

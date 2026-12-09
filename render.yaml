@@ -1,0 +1,57 @@
+# Render Blueprint: https://render.com/docs/blueprint-spec
+# Render panelinde "New > Blueprint" ile bu depoyu seçin. Gizli değerler (sync: false)
+# kurulum sırasında panelde sorulur; depoya yazılmaz.
+services:
+  - type: web
+    name: kariyerizi
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    # SQLite kalıcı disk ister; Render'da disk yalnızca ücretli planlarda vardır.
+    plan: starter
+    numInstances: 1 # SQLite: tek örnek
+    healthCheckPath: /healthz
+    autoDeploy: false
+    disk:
+      name: kariyerizi-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SEED_DEMO_DATA
+        value: "false"
+      - key: DATABASE_PATH
+        value: /data/jobmatch.db
+      # Oturum çerezleri ve IMAP parolalarının şifrelenmesi için; Render rastgele üretir.
+      - key: APP_SECRET_KEY
+        generateValue: true
+      - key: ALLOW_REGISTRATION
+        value: "true"
+      # Özel alan adı kullanırsanız https://alanadiniz.com yazın (boşsa Render adresi kullanılır).
+      - key: PUBLIC_URL
+        sync: false
+      # Google / LinkedIn ile giriş (isteğe bağlı; boşsa düğme görünmez)
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+      - key: LINKEDIN_CLIENT_ID
+        sync: false
+      - key: LINKEDIN_CLIENT_SECRET
+        sync: false
+      # Dil modeli (OpenAI uyumlu): ör. https://api.openai.com/v1 · gpt-4o-mini
+      - key: LLM_BASE_URL
+        sync: false
+      - key: LLM_MODEL
+        sync: false
+      - key: LLM_API_KEY
+        sync: false
+      # Günlük ilan özeti e-postası (isteğe bağlı)
+      - key: EMAIL_MODE
+        value: outbox
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false

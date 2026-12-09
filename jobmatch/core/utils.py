@@ -91,3 +91,13 @@ def snippet_around(text: str, start: int, end: int, width: int = 70) -> str:
 
 def clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
+
+
+def display_path(path) -> str:
+    """Dosya yolunu proje klasörüne göre kısaltır; proje dışındaysa (ör. yayındaki /data) tam yol."""
+    from jobmatch.core.config import BASE_DIR
+
+    try:
+        return str(path.relative_to(BASE_DIR))
+    except ValueError:
+        return str(path)

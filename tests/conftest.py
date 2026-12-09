@@ -19,6 +19,11 @@ os.environ.setdefault("SEED_DEMO_DATA", "true")
 os.environ.setdefault("SCRAPER_LIVE_ENABLED", "false")
 os.environ.setdefault("SCRAPER_SOURCE_INTERVALS", "false")
 os.environ.setdefault("CROWDAI_API_KEY", "")
+os.environ.setdefault("LLM_API_KEY", "")
+os.environ.setdefault("LLM_BASE_URL", "")
+os.environ.setdefault("LLM_MODEL", "")
+for _name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "LINKEDIN_CLIENT_ID", "LINKEDIN_CLIENT_SECRET", "OAUTH_REDIRECT_BASE"):
+    os.environ.setdefault(_name, "")
 os.environ.setdefault("CROWDAI_BASE_URL", "https://crowdai.test.local/v1")
 os.environ.setdefault("EMAIL_MODE", "outbox")
 os.environ.setdefault("CORS_ALLOW_ORIGINS", "")
@@ -92,7 +97,10 @@ def client(storage, admin_user, anon_client):
     """
     from jobmatch.core.context import reset_current_user, set_current_user
 
-    response = anon_client.post("/auth/login", json={"email": TEST_ADMIN_EMAIL, "password": TEST_PASSWORD})
+    # Yönetici girişiyle: yönetim uçlarını kullanan mevcut testler de çalışsın.
+    response = anon_client.post(
+        "/auth/login", json={"email": TEST_ADMIN_EMAIL, "password": TEST_PASSWORD, "admin": True}
+    )
     assert response.status_code == 200, response.text
     token = set_current_user(admin_user["id"])
     yield anon_client

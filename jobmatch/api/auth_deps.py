@@ -12,7 +12,10 @@ from typing import Any, Dict
 from fastapi import Depends, HTTPException, Request
 
 from jobmatch.api.dependencies import get_storage
-from jobmatch.core.auth import ROLE_ADMIN, SESSION_COOKIE, resolve_session
+from jobmatch.core.auth import ROLE_ADMIN, SESSION_COOKIE, admin_mode_active, resolve_session, touch_admin_mode
+
+#: Arayüz bu yanıtı görünce yönetici giriş ekranını açar.
+ADMIN_LOGIN_REQUIRED = "Yönetim alanı için yönetici girişi gerekiyor."
 from jobmatch.core.context import set_current_user
 
 
@@ -25,7 +28,29 @@ async def require_user(request: Request) -> Dict[str, Any]:
     return user
 
 
-async def require_admin(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+async def require_admin_role(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    """Geliştirici rolü (yönetici modu gerekmez): bildirim zili, yönetici girişi."""
     if user.get("role") != ROLE_ADMIN:
         raise HTTPException(status_code=403, detail="Bu bölüm yalnızca uygulama geliştiricilerine (admin) açıktır.")
+    return user
+
+
+async def require_admin(user: Dict[str, Any] = Depends(require_admin_role)) -> Dict[str, Any]:
+    """Yönetim alanı: geliştirici rolü + yönetici girişi (parolanın yeniden doğrulanması).
+
+    Her işlem yönetici modunun süresini uzatır; işlem yapılmazsa mod kendiliğinden kapanır.
+    """
+    if not admin_mode_active(user):
+        raise HTTPException(status_code=403, detail=ADMIN_LOGIN_REQUIRED)
+    touch_admin_mode(get_storage(), user)
+    return user
+
+
+OWNER_ONLY = "Bu işlemi yalnızca uygulama sahibi yapabilir."
+
+
+async def require_owner(user: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    """Yönetici başvurularını onaylamak ve yönetici yetkisi vermek/almak: yalnızca sahip."""
+    if not user.get("is_owner"):
+        raise HTTPException(status_code=403, detail=OWNER_ONLY)
     return user

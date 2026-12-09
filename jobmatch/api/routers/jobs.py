@@ -12,6 +12,7 @@ from jobmatch.core.models import (
     ApplyLink,
     JobDetail,
     JobPosting,
+    JobPickUpdate,
     JobPostingView,
     JobStatusUpdate,
     ScrapeRequest,
@@ -23,7 +24,8 @@ from jobmatch.core.storage import Storage
 router = APIRouter(tags=["jobs"])
 
 
-def _view(job: JobPosting, storage: Storage, analyses, applications, selections=None) -> JobPostingView:
+def _view(job: JobPosting, storage: Storage, analyses, applications, selections=None, picks=None) -> JobPostingView:
+    pick = (picks if picks is not None else storage.job_picks_map()).get(job.id) or {}
     analysis = analyses.get(job.id)
     application = applications.get(job.id)
     selection = (selections or {}).get(job.id)
@@ -55,6 +57,8 @@ def _view(job: JobPosting, storage: Storage, analyses, applications, selections=
         application_id=application.id if application else None,
         approval_status=application.approval_status if application else None,
         apply=link,
+        pick=pick.get("decision", ""),
+        picked_at=pick.get("updated_at", ""),
         selection=(
             SelectionSummary(
                 verdict=selection.verdict,
@@ -115,6 +119,7 @@ def scrape(request: ScrapeRequest, storage: Storage = Depends(get_storage), scra
     for application in storage.list_applications():
         applications.setdefault(application.job_id, application)
     selections = _selections_map(storage)
+    picks = storage.job_picks_map()
 
     visible_jobs = list(jobs)
     if request.min_score is not None:
@@ -126,7 +131,7 @@ def scrape(request: ScrapeRequest, storage: Storage = Depends(get_storage), scra
 
     return ScrapeResponse(
         run=run,
-        jobs=[_view(job, storage, analyses, applications, selections) for job in visible_jobs],
+        jobs=[_view(job, storage, analyses, applications, selections, picks) for job in visible_jobs],
         analyses=list(analyses.values()),
     )
 
@@ -145,7 +150,8 @@ def list_jobs(
     analyses = storage.latest_analyses_map()
     applications = {app.job_id: app for app in storage.list_applications()}
     selections = _selections_map(storage)
-    return [_view(job, storage, analyses, applications, selections) for job in jobs]
+    picks = storage.job_picks_map()
+    return [_view(job, storage, analyses, applications, selections, picks) for job in jobs]
 
 
 @router.get("/jobs/{job_id}", response_model=JobDetail, summary="İlan detayı (analiz ve başvuru dahil)")
@@ -173,6 +179,15 @@ def update_job_status(
         raise HTTPException(status_code=404, detail="İlan bulunamadı.")
     job.status = payload.status
     return storage.update_job(job)
+
+
+@router.put("/jobs/{job_id}/pick", response_model=JobPostingView, summary="İlanı seçer / geçer (kullanıcıya özel)")
+def pick_job(job_id: str, payload: JobPickUpdate, storage: Storage = Depends(get_storage)) -> JobPostingView:
+    if not storage.set_job_pick(job_id, payload.decision):
+        raise HTTPException(status_code=404, detail="İlan bulunamadı.")
+    job = storage.get_job(job_id)
+    applications = {app.job_id: app for app in storage.list_applications()}
+    return _view(job, storage, storage.latest_analyses_map(), applications, _selections_map(storage))
 
 
 @router.get("/jobs/{job_id}/apply-link", response_model=ApplyLink, summary="Normalize edilmiş başvuru bağlantısı")

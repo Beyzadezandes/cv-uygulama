@@ -20,6 +20,9 @@ from urllib.parse import urlsplit
 
 _UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
+#: Barındırma platformunun sağlık denetimi (iç ağ adresiyle gelir); veri döndürmez.
+HEALTH_PATH = "/healthz"
+
 
 def _host_name(value: str) -> str:
     """``Host`` başlığından port olmadan ana makine adını çıkarır (IPv6 dahil)."""
@@ -48,6 +51,9 @@ class LocalOnlyMiddleware:
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+        if scope.get("path") == HEALTH_PATH and scope.get("method", "GET") in ("GET", "HEAD"):
             await self.app(scope, receive, send)
             return
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
@@ -84,3 +90,61 @@ class LocalOnlyMiddleware:
             }
         )
         await send({"type": "http.response.body", "body": body})
+
+
+#: Arayüzün ihtiyacı kadar izin: betikler yalnızca kendi kökenden; satır içi stil (React
+#: style özellikleri) serbest; PDF önizlemesi kendi kökenden çerçevelenebilir.
+CONTENT_SECURITY_POLICY = "; ".join(
+    [
+        "default-src 'self'",
+        "script-src 'self'",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data: blob:",
+        "font-src 'self' data:",
+        "connect-src 'self'",
+        "frame-src 'self' blob:",
+        "object-src 'none'",
+        "base-uri 'self'",
+        "form-action 'self'",
+        "frame-ancestors 'self'",
+    ]
+)
+#: Swagger/ReDoc kendi betiklerini CDN'den yükler; bu sayfalara CSP uygulanmaz.
+_CSP_EXEMPT = ("/docs", "/redoc", "/openapi.json")
+
+
+class SecurityHeadersMiddleware:
+    """Her yanıta güvenlik başlıkları ekler (tıklama hırsızlığı, MIME tahmini, sızan Referer)."""
+
+    def __init__(self, app, hsts: bool = False) -> None:
+        self.app = app
+        self.hsts = hsts
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        exempt = path.startswith(_CSP_EXEMPT)
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                present = {name.lower() for name, _ in headers}
+
+                def add(name: str, value: str) -> None:
+                    if name.encode() not in present:
+                        headers.append((name.encode(), value.encode()))
+
+                add("x-content-type-options", "nosniff")
+                add("x-frame-options", "SAMEORIGIN")
+                add("referrer-policy", "same-origin")
+                add("permissions-policy", "camera=(), microphone=(), geolocation=(), payment=()")
+                if not exempt:
+                    add("content-security-policy", CONTENT_SECURITY_POLICY)
+                if self.hsts:
+                    add("strict-transport-security", "max-age=31536000; includeSubDomains")
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

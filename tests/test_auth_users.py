@@ -50,14 +50,15 @@ def test_api_requires_login(anon_client, method, path):
 
 def test_status_endpoint_is_public(anon_client, admin_user):
     data = anon_client.get("/auth/status").json()
-    assert data == {"registration_open": True, "has_admin": True}
+    assert data == {"registration_open": True, "has_admin": True, "setup_required": False, "oauth_providers": []}
 
 
 def test_register_logs_in_as_normal_user(storage):
     c = _register()
     me = c.get("/auth/me").json()
     assert me["email"] == USER_EMAIL and me["role"] == "user"
-    assert "password" not in str(me).lower()
+    # Parola özeti asla dönmez (yalnızca "parolası var mı" bilgisi döner).
+    assert "password_hash" not in me and "scrypt" not in str(me).lower() and me["has_password"] is True
     stored = storage.get_user_by_email(USER_EMAIL)
     assert stored["password_hash"].startswith("scrypt$") and TEST_PASSWORD not in stored["password_hash"]
 
