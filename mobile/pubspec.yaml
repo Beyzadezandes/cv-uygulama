@@ -1,0 +1,24 @@
+name: kariyerizi
+description: Kariyerizi mobil uygulaması (Android / iOS). Web sitesiyle aynı FastAPI sunucusunu kullanır.
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.5.0
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.0
+  flutter_secure_storage: ^9.2.0
+  url_launcher: ^6.3.0
+  app_links: ^6.3.0
+  crypto: ^3.0.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
