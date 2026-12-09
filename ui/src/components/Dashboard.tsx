@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { api } from '../services/api'
 import { Badge, ScorePill } from './ui'
+import OverviewHero from './OverviewHero'
 import {
   IconAlert,
   IconBolt,
@@ -20,8 +21,16 @@ interface Props {
   offline: boolean
   refreshKey: number
   onOpenJob: (jobId: string) => void
-  onNavigate: (section: 'jobs' | 'automation' | 'approval' | 'basecv') => void
+  onNavigate: (section: 'review' | 'automation' | 'approval' | 'basecv' | 'cvs' | 'admin') => void
+  onReplayIntro: () => void
+  /** Daha önce açılmış ilanlar soluk görünür. */
+  viewedIds?: ReadonlySet<string>
+  /** Canlı kayıt geçmişi (toplama turları) yalnızca yönetici modunda görünür. */
+  adminMode?: boolean
 }
+
+/** "Yeni gelen" sayılan ilanlar: son 3 gün. */
+const NEW_WINDOW_MS = 3 * 86_400_000
 
 const MIN_DAYS = 7
 const MAX_DAYS = 30
@@ -180,18 +189,24 @@ function Sparkline({ values, color }: { values: number[]; color: string }) {
   )
 }
 
-export default function Dashboard({ baseCv, applications, offline, refreshKey, onOpenJob, onNavigate }: Props) {
+export default function Dashboard({ baseCv, applications, offline, refreshKey, onOpenJob, onNavigate, onReplayIntro, viewedIds, adminMode = false }: Props) {
   const [jobs, setJobs] = useState<JobPostingView[] | null>(null)
+  const [pdfCount, setPdfCount] = useState(0)
   const [runs, setRuns] = useState<ScrapeRunView[]>([])
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
-    Promise.all([api.listJobs({ limit: 500 }), api.autoCollectRuns(30).catch(() => [] as ScrapeRunView[])])
-      .then(([jobList, runList]) => {
+    Promise.all([
+      api.listJobs({ limit: 500 }),
+      adminMode ? api.autoCollectRuns(30).catch(() => [] as ScrapeRunView[]) : Promise.resolve([] as ScrapeRunView[]),
+      api.listGeneratedCvs().catch(() => []),
+    ])
+      .then(([jobList, runList, cvList]) => {
         if (cancelled) return
         setJobs(jobList)
         setRuns(runList)
+        setPdfCount(cvList.filter((cv) => cv.status !== 'failed').length)
         setError(null)
       })
       .catch((err) => {
@@ -200,7 +215,7 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
     return () => {
       cancelled = true
     }
-  }, [refreshKey])
+  }, [refreshKey, adminMode])
 
   const stats = useMemo(() => {
     const list = jobs ?? []
@@ -217,6 +232,12 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
       analyzed: analyzed.length,
       avg,
       approved: applications.filter((a) => a.approval_status === 'approved').length,
+      selectedAvg: (() => {
+        const chosen = list.filter((j) => j.selection?.verdict === 'selected')
+        return chosen.length
+          ? Math.round(chosen.reduce((sum, j) => sum + (j.selection?.match_score ?? 0), 0) / chosen.length)
+          : null
+      })(),
     }
   }, [jobs, applications])
 
@@ -253,6 +274,17 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
   const lastRun = recentRuns[0]
   const sparkRuns = [...recentRuns].slice(0, 12).reverse()
 
+  // Yeni gelen ilanlar: uyum puanına göre yüksekten düşüğe (puanı olmayanlar en sonda).
+  const newJobs = useMemo(() => {
+    const since = Date.now() - NEW_WINDOW_MS
+    return (jobs ?? [])
+      .filter((j) => Date.parse(j.created_at) >= since)
+      .sort(
+        (a, b) =>
+          (b.analysis?.match_score ?? -1) - (a.analysis?.match_score ?? -1) || b.created_at.localeCompare(a.created_at),
+      )
+  }, [jobs])
+
   const topJobs = useMemo(
     () =>
       (jobs ?? [])
@@ -263,7 +295,16 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
   )
 
   const events = useMemo(() => {
-    type Event = { id: string; at: string; tone: string; icon: ReactNode; title: string; text: string }
+    type Event = {
+      id: string
+      at: string
+      tone: string
+      icon: ReactNode
+      title: string
+      text: string
+      go: () => void
+      action: string
+    }
     const items: Event[] = []
     // Yeni ilan getirmeyen sıradan turlar akışı doldurmasın: yalnızca en sonuncusu,
     // yeni ilan/uygun ilan getirenler ve hatalı turlar gösterilir.
@@ -281,6 +322,8 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
         text: failed
           ? run.errors[0] ?? 'Kaynaklara ulaşılamadı.'
           : `${run.inserted} yeni ilan · ${run.selected} uygun bulundu · ${run.duplicates} tekrar`,
+        go: () => onNavigate('admin'),
+        action: 'Canlı kayıt geçmişini aç',
       })
     }
     for (const app of applications.slice(0, 8)) {
@@ -292,26 +335,35 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
         icon: approved ? <IconCheckCircle /> : <IconSparkles />,
         title: approved ? 'Başvuru onaylandı' : 'İlana özel CV hazırlandı',
         text: `${app.job_title}${app.job_company ? ` · ${app.job_company}` : ''}`,
+        go: () => onNavigate(approved ? 'cvs' : 'approval'),
+        action: approved ? 'Üretilen CV’leri aç' : 'Onay ekranında incele',
       })
     }
     return items.sort((a, b) => b.at.localeCompare(a.at)).slice(0, 6)
-  }, [recentRuns, applications])
+  }, [recentRuns, applications, onNavigate])
 
   const firstName = baseCv.full_name.trim().split(/\s+/)[0]
   const loading = jobs === null && !error
 
   return (
     <div className="dash">
-      <div className="page-head">
-        <div>
-          <h1 className="page-title">Genel Bakış</h1>
-          <p className="page-desc">
-            {firstName ? `Hoş geldin ${firstName}. ` : ''}CV&apos;nize uygun ilanların ve başvuru sürecinizin
-            özeti burada.
-          </p>
-        </div>
-        {lastRun && <span className="small muted">Son toplama: {relativeTime(lastRun.finished_at || lastRun.started_at)}</span>}
-      </div>
+      <OverviewHero
+        cvState={
+          baseCv.full_name || baseCv.experience.length || baseCv.raw_text ? (baseCv.is_demo ? 'demo' : 'own') : 'none'
+        }
+        matched={stats.selected}
+        matchAvg={stats.selectedAvg}
+        pdfCount={pdfCount}
+        loading={loading}
+        firstName={firstName}
+        onNavigate={onNavigate}
+        onReplayIntro={onReplayIntro}
+      />
+      {lastRun && (
+        <p className="small muted dash-lastrun">
+          Son toplama: {relativeTime(lastRun.finished_at || lastRun.started_at)}
+        </p>
+      )}
 
       {error && !offline && <div className="alert alert-error">{error}</div>}
 
@@ -377,10 +429,10 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
               </div>
               <div className="legend">
                 <span>
-                  <i style={{ background: 'var(--accent-2)' }} /> Yeni ilan
+                  <i style={{ background: 'var(--brand-peach)' }} /> Yeni ilan
                 </span>
                 <span>
-                  <i style={{ background: 'var(--accent)' }} /> Uygun bulunan
+                  <i style={{ background: 'var(--brand-aqua)' }} /> Uygun bulunan
                 </span>
               </div>
             </header>
@@ -391,14 +443,15 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
                 <AreaChart
                   labels={chart.labels}
                   series={[
-                    { name: 'Yeni ilan', color: '#ec4899', values: chart.added, fill: true },
-                    { name: 'Uygun bulunan', color: '#8b5cf6', values: chart.suitable, fill: true },
+                    { name: 'Yeni ilan', color: '#e59379', values: chart.added, fill: true },
+                    { name: 'Uygun bulunan', color: '#62b5b8', values: chart.suitable, fill: true },
                   ]}
                 />
               )}
             </div>
           </section>
 
+          {adminMode && (
           <div className="mini-grid">
             <section className="card mini">
               <div className="stat-value-row">
@@ -406,7 +459,7 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
                 {lastRun && <span className="delta">{lastRun.inserted} yeni</span>}
               </div>
               <span className="stat-value">{lastRun ? lastRun.fetched : '—'}</span>
-              <Sparkline values={sparkRuns.map((r) => r.fetched)} color="#ec4899" />
+              <Sparkline values={sparkRuns.map((r) => r.fetched)} color="#e59379" />
             </section>
             <section className="card mini">
               <div className="stat-value-row">
@@ -416,7 +469,7 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
               <span className="stat-value">
                 {stats.total ? `%${Math.round((stats.analyzed / stats.total) * 100)}` : '—'}
               </span>
-              <Sparkline values={sparkRuns.map((r) => r.analyzed)} color="#8b5cf6" />
+              <Sparkline values={sparkRuns.map((r) => r.analyzed)} color="#62b5b8" />
             </section>
             <section className="card mini">
               <div className="stat-value-row">
@@ -426,9 +479,65 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
               <span className="stat-value">
                 {lastRun && seconds(lastRun) !== null ? `${seconds(lastRun)} sn` : '—'}
               </span>
-              <Sparkline values={sparkRuns.map((r) => seconds(r) ?? 0)} color="#3b82f6" />
+              <Sparkline values={sparkRuns.map((r) => seconds(r) ?? 0)} color="#8591c8" />
             </section>
           </div>
+          )}
+
+          <section className="card new-jobs">
+            <header className="card-head">
+              <div>
+                <h2 className="card-title">
+                  Yeni gelen ilanlar {newJobs.length > 0 && <span className="new-jobs-count">{newJobs.length}</span>}
+                </h2>
+                <p className="card-sub">Son 3 gün · uyum puanına göre yüksekten düşüğe</p>
+              </div>
+              <button className="btn btn-sm btn-ghost" type="button" onClick={() => onNavigate('review')}>
+                İncele &amp; seç
+              </button>
+            </header>
+            <div className="card-body" style={{ paddingTop: 4, paddingBottom: 4 }}>
+              {loading ? (
+                <div className="skeleton" style={{ height: 120, margin: '12px 0' }} />
+              ) : newJobs.length === 0 ? (
+                <div className="empty">Son 3 günde yeni ilan gelmedi.</div>
+              ) : (
+                newJobs.slice(0, 8).map((job, i) => (
+                  <div
+                    key={job.id}
+                    className={`recent-row${viewedIds?.has(job.id) ? ' is-viewed' : ''}`}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => onOpenJob(job.id)}
+                    onKeyDown={(e) => e.key === 'Enter' && onOpenJob(job.id)}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <h3 className="job-title truncate">
+                        <span className="new-jobs-rank">{i + 1}</span>
+                        {job.title || 'Başlıksız ilan'}
+                      </h3>
+                      <div className="job-meta truncate">
+                        {[job.company, job.location, job.source, relativeTime(job.created_at)].filter(Boolean).join(' · ')}
+                      </div>
+                    </div>
+                    <div className="row-tight">
+                      {!viewedIds?.has(job.id) && <Badge tone="accent">Yeni</Badge>}
+                      {job.analysis ? (
+                        <ScorePill score={job.analysis.match_score} />
+                      ) : (
+                        <span className="muted small">puanlanmadı</span>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+              {newJobs.length > 8 && (
+                <div className="muted small" style={{ padding: '8px 0' }}>
+                  +{newJobs.length - 8} ilan daha · tümü “İncele &amp; seç”te
+                </div>
+              )}
+            </div>
+          </section>
 
           <section className="card">
             <header className="card-head">
@@ -436,7 +545,7 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
                 <h2 className="card-title">En uygun fırsatlar</h2>
                 <p className="card-sub">Seçilen ve incelemedeki ilanlar, uyum puanına göre</p>
               </div>
-              <button className="btn btn-sm btn-ghost" type="button" onClick={() => onNavigate('jobs')}>
+              <button className="btn btn-sm btn-ghost" type="button" onClick={() => onNavigate('review')}>
                 Tüm ilanlar
               </button>
             </header>
@@ -451,7 +560,7 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
                 topJobs.map((job) => (
                   <div
                     key={job.id}
-                    className="recent-row"
+                    className={`recent-row${viewedIds?.has(job.id) ? ' is-viewed' : ''}`}
                     role="button"
                     tabIndex={0}
                     onClick={() => onOpenJob(job.id)}
@@ -485,7 +594,7 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
               <div>
                 <h2 className="card-title">Etkinlikler</h2>
                 <p className="card-sub" style={{ margin: 0 }}>
-                  Son toplama turları ve başvurular
+                  {adminMode ? 'Son toplama turları ve başvurular' : 'Başvurularınız ve hazırlanan CV’ler'}
                 </p>
               </div>
             </div>
@@ -496,12 +605,28 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
             ) : (
               <div className="feed">
                 {events.map((event) => (
-                  <div key={event.id} className={`feed-item ${event.tone}`}>
+                  <div
+                    key={event.id}
+                    className={`feed-item is-link ${event.tone}`}
+                    role="button"
+                    tabIndex={0}
+                    title={event.action}
+                    aria-label={`${event.title}: ${event.text}. ${event.action}`}
+                    onClick={event.go}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        event.go()
+                      }
+                    }}
+                  >
                     <div className="feed-icon">{event.icon}</div>
                     <div style={{ minWidth: 0 }}>
                       <div className="feed-title">{event.title}</div>
                       <div className="feed-text">{event.text}</div>
-                      <div className="feed-time">{relativeTime(event.at)}</div>
+                      <div className="feed-time">
+                        {relativeTime(event.at)} <span className="feed-go">· {event.action} →</span>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -511,9 +636,9 @@ export default function Dashboard({ baseCv, applications, offline, refreshKey, o
               className="btn btn-block"
               type="button"
               style={{ marginTop: 14 }}
-              onClick={() => onNavigate('automation')}
+              onClick={() => onNavigate(adminMode ? 'admin' : 'approval')}
             >
-              Tüm çalışma geçmişi
+              {adminMode ? 'Canlı kayıt geçmişi' : 'Tüm başvurularım'}
             </button>
           </div>
         </section>

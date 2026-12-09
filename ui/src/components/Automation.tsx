@@ -7,7 +7,6 @@ import type {
   AutoCollectStatus,
   JobSelection,
   ProviderChoice,
-  ScrapeRunView,
   SelectionVerdict,
   SourceInfo,
 } from '../types'
@@ -38,11 +37,6 @@ const PROVIDER_LABELS: Record<string, string> = {
   local: 'Yerel (deterministik)',
 }
 
-const TRIGGER_LABELS: Record<string, string> = {
-  manual: 'Elle',
-  auto: 'Zamanlanmış',
-  selection: 'Seçim tetikli',
-}
 
 const DEFAULT_CONFIG: AutoCollectConfig = {
   enabled: false,
@@ -62,7 +56,6 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
   const [status, setStatus] = useState<AutoCollectStatus | null>(null)
   const [config, setConfig] = useState<AutoCollectConfig>(DEFAULT_CONFIG)
   const [selections, setSelections] = useState<JobSelection[]>([])
-  const [runs, setRuns] = useState<ScrapeRunView[]>([])
   const [filter, setFilter] = useState<SelectionVerdict | 'all'>('all')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -77,15 +70,13 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
 
   const load = useCallback(async () => {
     try {
-      const [autoStatus, selectionList, runList] = await Promise.all([
+      const [autoStatus, selectionList] = await Promise.all([
         api.autoCollect(),
         api.listSelections({ limit: 200 }),
-        api.autoCollectRuns(30),
       ])
       setStatus(autoStatus)
       setConfig(autoStatus.config)
       setSelections(selectionList)
-      setRuns(runList)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Otomasyon durumu alınamadı.')
     }
@@ -95,15 +86,14 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
     void load()
   }, [load])
 
-  // Çalışma geçmişi ve sonraki çalışma zamanı canlı kalsın (form düzenlenirken ezilmez).
+  // Sonraki çalışma zamanı canlı kalsın (form düzenlenirken ezilmez).
+  // Çalışma geçmişi (canlı kayıt geçmişi) yalnızca Yönetim Paneli'ndedir.
   useEffect(() => {
     const timer = window.setInterval(() => {
       if (document.hidden) return
-      void Promise.all([api.autoCollect(), api.autoCollectRuns(30)])
-        .then(([autoStatus, runList]) => {
-          setStatus(autoStatus)
-          setRuns(runList)
-        })
+      void api
+        .autoCollect()
+        .then(setStatus)
         .catch(() => undefined)
     }, 20_000)
     return () => window.clearInterval(timer)
@@ -265,6 +255,7 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
       </div>
 
       <EmailDigest />
+
 
       <div className="split">
         <div className="stack">
@@ -642,91 +633,6 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
         </Card>
       </div>
 
-      <Card
-        title="Çalışma geçmişi"
-        subtitle={`${runs.length} kayıt`}
-        actions={
-          <button className="btn btn-sm btn-ghost" type="button" onClick={() => void load()}>
-            Geçmişi Yenile
-          </button>
-        }
-        bodyless
-      >
-        {runs.length === 0 ? (
-          <EmptyState message="Henüz otomatik toplama çalışması kaydedilmedi." />
-        ) : (
-          <div className="card-body scroll-y">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Başlangıç</th>
-                  <th>Tetik</th>
-                  <th>Mod</th>
-                  <th>Kaynak</th>
-                  <th>Çekilen</th>
-                  <th>Eklenen</th>
-                  <th>Güncellenen</th>
-                  <th>Analiz</th>
-                  <th>Seçilen</th>
-                  <th>Durum</th>
-                </tr>
-              </thead>
-              <tbody>
-                {runs.map((run) => (
-                  <tr key={run.id}>
-                    <td className="small">{new Date(run.started_at).toLocaleString('tr-TR')}</td>
-                    <td className="small">{TRIGGER_LABELS[run.trigger] ?? run.trigger}</td>
-                    <td className="small">{run.mode === 'live' ? 'canlı' : 'kayıtlı'}</td>
-                    <td className="small">{run.sources.length ? run.sources.join(', ') : '—'}</td>
-                    <td className="small">{run.fetched}</td>
-                    <td className="small">{run.inserted}</td>
-                    <td className="small">{run.updated ?? 0}</td>
-                    <td className="small">{run.analyzed}</td>
-                    <td className="small">{run.selected}</td>
-                    <td>
-                      <Badge
-                        tone={
-                          run.status === 'ok'
-                            ? 'success'
-                            : run.status === 'partial'
-                              ? 'warning'
-                              : 'danger'
-                        }
-                      >
-                        {run.status}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            {runs.some((run) => (run.notes ?? []).length > 0) && (
-              <div className="stack" style={{ gap: 6, marginTop: 12 }}>
-                {runs
-                  .filter((run) => (run.notes ?? []).length > 0)
-                  .slice(0, 5)
-                  .map((run) => (
-                    <div key={`note-${run.id}`} className="small muted">
-                      {new Date(run.started_at).toLocaleString('tr-TR')} — {(run.notes ?? []).join(' · ')}
-                    </div>
-                  ))}
-              </div>
-            )}
-            {runs.some((run) => run.errors.length > 0) && (
-              <div className="stack" style={{ gap: 6, marginTop: 12 }}>
-                {runs
-                  .filter((run) => run.errors.length > 0)
-                  .slice(0, 5)
-                  .map((run) => (
-                    <div key={`err-${run.id}`} className="small" style={{ color: 'var(--danger)' }}>
-                      {new Date(run.started_at).toLocaleString('tr-TR')} — {run.errors.join(' · ')}
-                    </div>
-                  ))}
-              </div>
-            )}
-          </div>
-        )}
-      </Card>
     </div>
   )
 }

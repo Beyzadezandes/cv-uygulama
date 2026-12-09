@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../services/api'
-import type { AdminOverview, AdminUserView, DispatchLogView, ScraperLogEntry } from '../types'
+import RunHistory from './RunHistory'
+import type {
+  AdminOverview,
+  AdminUserView,
+  DispatchLogView,
+  NotificationSummary,
+  ScraperLogEntry,
+  UserActivityEvent,
+} from '../types'
 import { Alert, Badge, Card, CHANNEL_LABELS, DELIVERY_LABELS, EmptyState, Spinner } from './ui'
 import { IconAlert, IconDatabase, IconRefresh, IconShield, IconTrash } from './icons'
 
@@ -16,6 +24,12 @@ const TABLE_LABELS: Record<string, string> = {
   users: 'Kullanıcı hesapları',
   sessions: 'Açık oturumlar',
   app_settings: 'Uygulama ayarları',
+}
+
+const ACTIVITY_LABELS: Record<UserActivityEvent['kind'], string> = {
+  application: 'Başvuru',
+  generated_cv: 'CV PDF',
+  dispatch: 'Aktarım',
 }
 
 const CHECK_TONE = { ok: 'success', info: 'accent', warning: 'warning' } as const
@@ -59,6 +73,8 @@ export default function AdminPanel({
   const [scraperLogs, setScraperLogs] = useState<ScraperLogEntry[]>([])
   const [dispatchLogs, setDispatchLogs] = useState<DispatchLogView[]>([])
   const [users, setUsers] = useState<AdminUserView[]>([])
+  const [notifications, setNotifications] = useState<NotificationSummary | null>(null)
+  const [activity, setActivity] = useState<UserActivityEvent[]>([])
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -66,14 +82,18 @@ export default function AdminPanel({
 
   const load = useCallback(async () => {
     try {
-      const [overview, userList, scraper, dispatch] = await Promise.all([
+      const [overview, userList, notes, events, scraper, dispatch] = await Promise.all([
         api.adminOverview(),
         api.adminUsers(),
+        api.notifications(100),
+        api.adminActivity(30),
         api.scraperLogs(8),
         api.logs({ limit: 8 }),
       ])
       setData(overview)
       setUsers(userList)
+      setNotifications(notes)
+      setActivity(events)
       setScraperLogs(scraper.logs)
       setDispatchLogs(dispatch)
       setError(null)
@@ -104,6 +124,18 @@ export default function AdminPanel({
     }
   }
 
+  const isOwner = users.some((item) => item.id === currentUserId && item.is_owner)
+  const pendingRequests = users.filter((item) => item.admin_request === 'pending')
+  const decide = (item: AdminUserView, approve: boolean) =>
+    run(`decide-${item.id}`, async () => {
+      await api.decideAdminRequest(item.id, approve)
+      return {
+        message: approve
+          ? `${item.email} artık yönetici. Yönetici girişi ile Yönetim Paneli’ne girebilir.`
+          : `${item.email} başvurusu reddedildi.`,
+      }
+    })
+
   const backup = () => run('backup', () => api.adminBackup())
   const vacuum = () =>
     run('vacuum', async () => {
@@ -124,12 +156,12 @@ export default function AdminPanel({
     const next = target.role === 'admin' ? 'user' : 'admin'
     const ok = window.confirm(
       next === 'admin'
-        ? `${target.email} geliştirici (admin) yapılsın mı? Yönetim Paneline, proxy ve sistem ayarlarına erişebilecek.`
+        ? `${target.email} yönetici yapılsın mı? Yönetim Paneline, proxy ve sistem ayarlarına erişebilecek.`
         : `${target.email} normal kullanıcı yapılsın mı? Açık oturumları kapatılacak.`,
     )
     if (ok) void run(`role-${target.id}`, async () => {
       await api.adminUpdateUser(target.id, { role: next })
-      return { message: `${target.email} artık ${next === 'admin' ? 'geliştirici' : 'kullanıcı'}.` }
+      return { message: `${target.email} artık ${next === 'admin' ? 'yönetici' : 'kullanıcı'}.` }
     })
   }
 
@@ -240,8 +272,67 @@ export default function AdminPanel({
       </div>
 
       <Card
+        title="Yönetici başvuruları"
+        subtitle={
+          isOwner
+            ? 'Yönetici olmak isteyen kullanıcılar. Onay verdiğinizde Yönetim Paneli’ne erişebilirler.'
+            : 'Başvuruları yalnızca uygulama sahibi onaylayabilir.'
+        }
+        bodyless
+      >
+        {pendingRequests.length === 0 ? (
+          <EmptyState message="Onay bekleyen başvuru yok." />
+        ) : (
+          <div className="gcv-table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Kullanıcı</th>
+                  <th>Not</th>
+                  <th>Başvuru tarihi</th>
+                  <th style={{ textAlign: 'right' }}>Karar</th>
+                </tr>
+              </thead>
+              <tbody>
+                {pendingRequests.map((item) => (
+                  <tr key={item.id}>
+                    <td>
+                      <div>{item.display_name || '—'}</div>
+                      <div className="small muted">{item.email}</div>
+                    </td>
+                    <td className="small">{item.admin_request_note || <span className="muted">—</span>}</td>
+                    <td className="small muted">{formatDate(item.admin_request_at)}</td>
+                    <td>
+                      <div className="row-tight" style={{ justifyContent: 'flex-end' }}>
+                        <button
+                          className="btn btn-sm btn-primary"
+                          type="button"
+                          disabled={!isOwner || busy !== null}
+                          onClick={() => void decide(item, true)}
+                        >
+                          {busy === `decide-${item.id}` && <Spinner />} Onayla
+                        </button>
+                        <button
+                          className="btn btn-sm btn-danger"
+                          type="button"
+                          disabled={!isOwner || busy !== null}
+                          onClick={() => void decide(item, false)}
+                        >
+                          Reddet
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      <Card
         title="Kullanıcılar"
-        subtitle="Kayıt olan herkes normal kullanıcıdır. Geliştirici (admin) rolü buradan veya komut satırından verilir."
+        subtitle="Kayıt olan herkes normal kullanıcıdır. Yönetici yetkisini yalnızca uygulama sahibi verir veya geri alır."
         bodyless
       >
         {users.length === 0 ? (
@@ -264,6 +355,8 @@ export default function AdminPanel({
               <tbody>
                 {users.map((item) => {
                   const self = item.id === currentUserId
+                  // Yöneticiler üzerinde yalnızca sahip işlem yapar; sahibe kimse dokunamaz.
+                  const locked = self || item.is_owner || (item.role === 'admin' && !isOwner)
                   return (
                     <tr key={item.id}>
                       <td>
@@ -271,9 +364,12 @@ export default function AdminPanel({
                         <div className="small muted">{item.email}</div>
                       </td>
                       <td>
-                        <Badge tone={item.role === 'admin' ? 'accent' : 'default'}>
-                          {item.role === 'admin' ? 'Geliştirici' : 'Kullanıcı'}
+                        <Badge tone={item.is_owner ? 'warning' : item.role === 'admin' ? 'accent' : 'default'}>
+                          {item.is_owner ? 'Sahip' : item.role === 'admin' ? 'Yönetici' : 'Kullanıcı'}
                         </Badge>
+                        {item.admin_request === 'pending' && (
+                          <div className="small muted">başvuru bekliyor</div>
+                        )}
                       </td>
                       <td>
                         <Badge tone={item.is_active ? 'success' : 'warning'}>{item.is_active ? 'etkin' : 'devre dışı'}</Badge>
@@ -287,15 +383,15 @@ export default function AdminPanel({
                           <button
                             className="btn btn-sm"
                             type="button"
-                            disabled={self || busy !== null}
+                            disabled={locked || !isOwner || busy !== null}
                             onClick={() => changeRole(item)}
                           >
-                            {item.role === 'admin' ? 'Kullanıcı yap' : 'Geliştirici yap'}
+                            {item.role === 'admin' ? 'Kullanıcı yap' : 'Yönetici yap'}
                           </button>
                           <button
                             className="btn btn-sm"
                             type="button"
-                            disabled={self || busy !== null}
+                            disabled={locked || busy !== null}
                             onClick={() => toggleActive(item)}
                           >
                             {item.is_active ? 'Devre dışı bırak' : 'Etkinleştir'}
@@ -303,7 +399,7 @@ export default function AdminPanel({
                           <button
                             className="btn btn-sm btn-danger"
                             type="button"
-                            disabled={self || busy !== null}
+                            disabled={locked || busy !== null}
                             onClick={() => removeUser(item)}
                             aria-label={`${item.email} hesabını sil`}
                           >
@@ -319,6 +415,79 @@ export default function AdminPanel({
           </div>
         )}
       </Card>
+
+      <div className="grid grid-2" style={{ alignItems: 'start' }}>
+        <Card
+          title="Bildirimler"
+          subtitle="Hatalar, güvenlik olayları ve yeni kayıtlar. Üst çubuktaki zil yeni hataları anında gösterir."
+          actions={
+            <>
+              <button
+                className="btn btn-sm"
+                type="button"
+                disabled={busy !== null || !notifications?.unread}
+                onClick={() => void run('read', () => api.markNotificationsRead())}
+              >
+                Tümünü okundu say
+              </button>
+              <button
+                className="btn btn-sm btn-ghost"
+                type="button"
+                disabled={busy !== null}
+                onClick={() => void run('clear', () => api.clearReadNotifications())}
+              >
+                Okunanları temizle
+              </button>
+            </>
+          }
+          bodyless
+        >
+          {!notifications || notifications.items.length === 0 ? (
+            <EmptyState message="Bildirim yok." />
+          ) : (
+            <ul className="notif-list scroll-y">
+              {notifications.items.map((item) => (
+                <li key={item.id} className={`notif-item level-${item.level} ${item.read_at ? '' : 'unread'}`}>
+                  <div className="row" style={{ justifyContent: 'space-between', gap: 6 }}>
+                    <strong>
+                      {item.title}
+                      {item.count > 1 && <span className="small muted"> ×{item.count}</span>}
+                    </strong>
+                    <span className="small muted">{formatDate(item.last_at)}</span>
+                  </div>
+                  {item.message && <p>{item.message}</p>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card title="Tüm kullanıcıların etkinlikleri" subtitle="Başvurular, CV PDF’leri ve aktarımlar (yalnızca özet)" bodyless>
+          {activity.length === 0 ? (
+            <EmptyState message="Henüz etkinlik yok." />
+          ) : (
+            <div className="scroll-y">
+              <table className="table">
+                <tbody>
+                  {activity.map((event, index) => (
+                    <tr key={`${event.kind}-${event.at}-${index}`}>
+                      <td className="muted small">{formatDate(event.at)}</td>
+                      <td className="small">{event.user_email}</td>
+                      <td className="small">
+                        {ACTIVITY_LABELS[event.kind]}: {event.job_title || '—'}{' '}
+                        <span className="muted">{event.company}</span>
+                      </td>
+                      <td>
+                        <Badge tone={event.status === 'failed' ? 'danger' : 'default'}>{event.status || '—'}</Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      </div>
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <Card title="Güvenlik denetimleri" subtitle="Yapılandırmanın anlık değerlendirmesi">
@@ -481,6 +650,8 @@ export default function AdminPanel({
           </div>
         </Card>
       </div>
+
+      <RunHistory />
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <Card title="Son scraper etkinlikleri" bodyless>

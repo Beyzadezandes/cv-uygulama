@@ -6,8 +6,15 @@
  * hem arayüzü hem API'yi sunar, böylece tarayıcı localhost'a bağlanmaz.
  */
 import type {
+  InboxCheckResult,
+  InboxMessage,
+  InboxSettings,
+  InboxStatus,
   AccountOverview,
+  NotificationSummary,
+  UserActivityEvent,
   AdminMaintenanceResult,
+  AdminApplyResult,
   AdminUserView,
   AuthStatus,
   AdminOverview,
@@ -28,6 +35,7 @@ import type {
   HealthStatus,
   JobDetail,
   JobPostingView,
+  PickDecision,
   JobSelection,
   ProxyOverview,
   ScrapeResponse,
@@ -43,6 +51,8 @@ export const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/,
 
 /** Oturum gerektiren bir istek 401 döndüğünde yayınlanır. */
 export const UNAUTHORIZED_EVENT = 'jobmatch:unauthorized'
+/** Yönetici modu kapalıyken (süre doldu) yönetim ucu çağrılınca yayınlanır. */
+export const ADMIN_REQUIRED_EVENT = 'jobmatch:admin-required'
 
 export class ApiError extends Error {
   status: number
@@ -78,6 +88,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // Oturum düştüyse (süre doldu, çıkış yapıldı, hesap kapatıldı) uygulama giriş ekranına döner.
     if (response.status === 401 && !path.startsWith('/auth/')) {
       window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+    }
+    if (
+      response.status === 403 &&
+      payload &&
+      typeof payload === 'object' &&
+      String((payload as { detail?: unknown }).detail ?? '').includes('yönetici girişi')
+    ) {
+      window.dispatchEvent(new Event(ADMIN_REQUIRED_EVENT))
     }
     const detail =
       payload && typeof payload === 'object' && 'detail' in payload
@@ -125,6 +143,8 @@ export const api = {
     form.append('file', file)
     return request<BaseCV>('/base-cv/upload', { method: 'POST', body: form })
   },
+  /** Sentetik örnek Ana CV'yi yükler; kullanıcının kendi Ana CV'si varsa sunucu 409 döner. */
+  loadDemoBaseCV: () => request<BaseCV>('/base-cv/demo', { method: 'POST' }),
 
   // --- İlan akışı ----------------------------------------------------- //
   scrape: (payload: {
@@ -147,6 +167,11 @@ export const api = {
     return request<JobPostingView[]>(`/jobs?${params.toString()}`)
   },
   getJob: (jobId: string) => request<JobDetail>(`/jobs/${jobId}`),
+  pickJob: (jobId: string, decision: PickDecision) =>
+    request<JobPostingView>(`/jobs/${encodeURIComponent(jobId)}/pick`, {
+      method: 'PUT',
+      body: JSON.stringify({ decision }),
+    }),
 
   // --- Analiz --------------------------------------------------------- //
   analyze: (payload: { job_ids?: string[]; all_new?: boolean; all?: boolean; limit?: number; provider?: string }) =>
@@ -230,8 +255,34 @@ export const api = {
   // --- Hesap ----------------------------------------------------------- //
   authStatus: () => request<AuthStatus>('/auth/status'),
   me: () => request<User>('/auth/me'),
-  login: (email: string, password: string) =>
-    request<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  login: (email: string, password: string, admin = false) =>
+    request<User>('/auth/login', { method: 'POST', body: JSON.stringify({ email, password, admin }) }),
+  adminEnter: (password: string) =>
+    request<User>('/auth/admin/enter', { method: 'POST', body: JSON.stringify({ password }) }),
+  adminExit: () => request<User>('/auth/admin/exit', { method: 'POST' }),
+  notifications: (limit = 30) => request<NotificationSummary>(`/notifications${query({ limit })}`),
+  markNotificationsRead: (id?: string) =>
+    request<{ ok: boolean; message: string }>(`/notifications/read${query({ notification_id: id })}`, {
+      method: 'POST',
+    }),
+  clearReadNotifications: () =>
+    request<{ ok: boolean; message: string }>('/notifications/read', { method: 'DELETE' }),
+  adminActivity: (limit = 30) => request<UserActivityEvent[]>(`/admin/activity${query({ limit })}`),
+  adminApply: (payload: {
+    email: string
+    password: string
+    create_account: boolean
+    display_name: string
+    note: string
+    setup_code: string
+  }) => request<AdminApplyResult>('/auth/admin/apply', { method: 'POST', body: JSON.stringify(payload) }),
+  adminRequest: (payload: { password: string; note: string; setup_code: string }) =>
+    request<AdminApplyResult>('/auth/admin/request', { method: 'POST', body: JSON.stringify(payload) }),
+  adminRequests: () => request<AdminUserView[]>('/admin/admin-requests'),
+  decideAdminRequest: (id: string, approve: boolean) =>
+    request<AdminUserView>(`/admin/admin-requests/${encodeURIComponent(id)}/${approve ? 'approve' : 'reject'}`, {
+      method: 'POST',
+    }),
   register: (payload: { email: string; password: string; display_name: string }) =>
     request<User>('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   logout: () => request<{ ok: boolean; message: string }>('/auth/logout', { method: 'POST' }),
@@ -272,6 +323,13 @@ export const api = {
 
   // --- Günlük ilan özeti e-postası --------------------------------------- //
   emailDigest: () => request<EmailDigestStatus>('/email-digest'),
+  inbox: () => request<InboxStatus>('/inbox'),
+  saveInbox: (payload: InboxSettings & { password: string }) =>
+    request<InboxStatus>('/inbox', { method: 'PUT', body: JSON.stringify(payload) }),
+  forgetInbox: () => request<InboxStatus>('/inbox', { method: 'DELETE' }),
+  testInbox: () => request<InboxCheckResult>('/inbox/test', { method: 'POST' }),
+  checkInbox: () => request<InboxCheckResult>('/inbox/check', { method: 'POST' }),
+  inboxMessages: (limit = 50) => request<InboxMessage[]>(`/inbox/messages?limit=${limit}`),
   updateEmailDigest: (config: EmailDigestConfig) =>
     request<EmailDigestStatus>('/email-digest', { method: 'PUT', body: JSON.stringify(config) }),
   previewEmailDigest: () => request<EmailDigestPreview>('/email-digest/preview', { method: 'POST' }),

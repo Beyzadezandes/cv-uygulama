@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 
 /** FastAPI'nin sunduğu uçlar; geliştirme sunucusunda proxy ile yönlendirilir. */
 const API_PATHS = [
+  '/inbox',
   '/scrape',
   '/analyze',
   '/analyses',
@@ -24,6 +25,7 @@ const API_PATHS = [
   '/email-digest',
   '/generated-cvs',
   '/admin',
+  '/notifications',
   '/auth',
 ]
 
@@ -34,7 +36,7 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     proxy: Object.fromEntries(
-      API_PATHS.map((path) => [path, { target: 'http://127.0.0.1:8000', changeOrigin: true }]),
+      API_PATHS.map((path) => [path, { target: 'http://127.0.0.1:8000', changeOrigin: true, xfwd: true }]),
     ),
   },
   build: {

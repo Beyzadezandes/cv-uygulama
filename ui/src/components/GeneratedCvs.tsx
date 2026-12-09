@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useBackClose } from '../hooks/useBackClose'
 import { api } from '../services/api'
 import type { ApplicationView, GeneratedCV, JobPostingView } from '../types'
 import { Alert, Badge, Card, EmptyState, Field, Spinner } from './ui'
@@ -44,6 +45,7 @@ export default function GeneratedCvs({
   const [jobId, setJobId] = useState('')
   const [language, setLanguage] = useState<'auto' | 'tr' | 'en'>('auto')
   const [preview, setPreview] = useState<GeneratedCV | null>(null)
+  useBackClose(preview !== null, () => setPreview(null))
 
   const load = useCallback(async () => {
     try {

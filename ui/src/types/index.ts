@@ -163,7 +163,12 @@ export interface JobPostingView extends JobPosting {
   approval_status: ApprovalStatus | null
   apply: ApplyLink | null
   selection: SelectionSummary | null
+  /** Kullanıcının kendi kararı: '' (incelenmedi) | 'picked' (seçtim) | 'passed' (geçtim). */
+  pick: PickDecision
+  picked_at: string
 }
+
+export type PickDecision = '' | 'picked' | 'passed'
 
 export interface JobDetail {
   job: JobPostingView
@@ -643,9 +648,20 @@ export interface User {
   email: string
   display_name: string
   role: UserRole
+  /** Uygulama sahibi: yönetici başvurularını yalnızca o onaylar. */
+  is_owner: boolean
+  /** Yönetici başvurusu: '' | 'pending' (onay bekliyor) | 'rejected' (reddedildi). */
+  admin_request: '' | 'pending' | 'rejected'
+  admin_request_at: string
+  admin_request_note: string
   is_active: boolean
+  /** Google / LinkedIn ile açılan hesabın henüz parolası yoksa false. */
+  has_password: boolean
   created_at: string
   last_login_at: string
+  /** Yönetim alanına parolayla yeniden girildi mi (yönetici modu) ve ne zamana kadar. */
+  admin_mode: boolean
+  admin_until: string
 }
 
 export interface AdminUserView extends User {
@@ -657,6 +673,16 @@ export interface AdminUserView extends User {
 export interface AuthStatus {
   registration_open: boolean
   has_admin: boolean
+  /** Henüz uygulama sahibi yok: ilk yönetici kurulum koduyla belirlenir. */
+  setup_required: boolean
+  /** Yapılandırılmış dış giriş sağlayıcıları (Google, LinkedIn). */
+  oauth_providers: { id: string; name: string }[]
+}
+
+export interface AdminApplyResult {
+  status: 'approved' | 'pending'
+  message: string
+  user: User
 }
 
 export interface AccountOverview {
@@ -665,4 +691,88 @@ export interface AccountOverview {
   has_base_cv: boolean
   applications: number
   generated_cvs: number
+  /** Bu hesaba bağlı dış giriş sağlayıcıları. */
+  linked_providers: string[]
+}
+
+export interface AppNotification {
+  id: string
+  level: 'info' | 'warning' | 'error'
+  category: string
+  title: string
+  message: string
+  count: number
+  created_at: string
+  last_at: string
+  read_at: string
+}
+
+export interface NotificationSummary {
+  unread: number
+  errors: number
+  warnings: number
+  items: AppNotification[]
+}
+
+export interface UserActivityEvent {
+  kind: 'application' | 'generated_cv' | 'dispatch'
+  at: string
+  user_id: string
+  user_email: string
+  status: string
+  job_title: string
+  company: string
+  detail: string
+}
+
+// ------------------------------------------------------------ Gelen kutusu (IMAP)
+export interface InboxSettings {
+  enabled: boolean
+  host: string
+  port: number
+  use_ssl: boolean
+  username: string
+  folder: string
+  interval_minutes: number
+  track_replies: boolean
+  import_job_alerts: boolean
+}
+
+export interface InboxStatus {
+  settings: InboxSettings
+  has_password: boolean
+  last_check_at: string
+  last_result: string
+  last_error: string
+  next_check_at: string
+  replies: number
+  job_alerts: number
+}
+
+export interface InboxCheckResult {
+  ok: boolean
+  message: string
+  scanned: number
+  replies: number
+  job_alerts: number
+  jobs_added: number
+}
+
+export type InboxCategory = 'interview' | 'rejection' | 'received' | 'other' | 'alert'
+
+export interface InboxMessage {
+  id: string
+  kind: 'reply' | 'job_alert'
+  category: InboxCategory
+  from_name: string
+  from_addr: string
+  subject: string
+  snippet: string
+  received_at: string
+  application_id: string
+  job_id: string
+  job_title: string
+  job_company: string
+  jobs_added: number
+  created_at: string
 }

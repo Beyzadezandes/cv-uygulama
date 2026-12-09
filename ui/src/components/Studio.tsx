@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../services/api'
+import { ScrollFocus } from './ScrollFocus'
 import {
   ACTION_LABELS,
   Alert,
@@ -10,7 +11,29 @@ import {
   methodLabel,
   sectionLabel,
 } from './ui'
-import type { BaseCV, JobPostingView, TailoredApplication } from '../types'
+import type { BaseCV, HealthStatus, JobPostingView, TailoredApplication } from '../types'
+
+/** Üretilen metni yazılıyormuş gibi kısa sürede ekrana döker (gerçek içerik zaten hazırdır). */
+function useTypewriter(onTick: (cv: string, cover: string) => void) {
+  const frame = useRef(0)
+  useEffect(() => () => cancelAnimationFrame(frame.current), [])
+  return (cv: string, cover: string) => {
+    cancelAnimationFrame(frame.current)
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      onTick(cv, cover)
+      return
+    }
+    const start = performance.now()
+    const duration = Math.min(2200, 600 + (cv.length + cover.length) / 6)
+    const step = (now: number) => {
+      const t = Math.min(1, (now - start) / duration)
+      const eased = 1 - Math.pow(1 - t, 2)
+      onTick(cv.slice(0, Math.round(cv.length * eased)), cover.slice(0, Math.round(cover.length * eased)))
+      if (t < 1) frame.current = requestAnimationFrame(step)
+    }
+    frame.current = requestAnimationFrame(step)
+  }
+}
 
 interface Props {
   baseCv: BaseCV
@@ -40,16 +63,30 @@ export default function Studio({
     setDirty(false)
   }, [application?.id, application?.updated_at])
 
-  const generate = async (regenerate: boolean) => {
+  const [health, setHealth] = useState<HealthStatus | null>(null)
+  const [writing, setWriting] = useState(false)
+  useEffect(() => {
+    api.health().then(setHealth).catch(() => setHealth(null))
+  }, [])
+  const llmReady = !!health?.crowdai.configured
+  const typeOut = useTypewriter((cv, letter) => {
+    setCvText(cv)
+    setCover(letter)
+  })
+
+  /** `model`: dil modeliyle yaz (hata olursa gösterilir); `template`: kurallı yerel üretim. */
+  const generate = async (regenerate: boolean, engine: 'model' | 'template' = llmReady ? 'model' : 'template') => {
     if (!job) return
     setBusy(true)
+    setWriting(true)
     setError(null)
     setMessage(null)
     try {
-      const created = await api.tailor({ job_id: job.id, regenerate })
+      const created = await api.tailor({ job_id: job.id, regenerate, provider: engine === 'model' ? 'crowdai' : 'local' })
       onApplicationChange(created)
+      typeOut(created.tailored_cv_text, created.cover_letter)
       setMessage(
-        `İçerik üretildi (${created.provider}). Doğrulama: ${
+        `${created.provider === 'crowdai' ? `Dil modeli (${created.model}) yazdı` : 'Şablonla üretildi'}. Doğrulama: ${
           created.integrity.verified ? 'Ana CV ile uyumlu' : 'uyumsuz yetkinlik tespit edildi'
         }.`,
       )
@@ -57,6 +94,7 @@ export default function Studio({
       setError(err instanceof Error ? err.message : 'İçerik üretilemedi.')
     } finally {
       setBusy(false)
+      setWriting(false)
     }
   }
 
@@ -85,9 +123,9 @@ export default function Studio({
         <div>
           <h1 className="page-title">Dinamik CV &amp; Kapak Yazısı Stüdyosu</h1>
           <p className="page-desc">
-            Sol tarafta değişmez Referans Ana CV ve hedef ilanın CrowdAI analizi, sağ tarafta Ana CV
-            temelinde üretilmiş ATS uyumlu CV metni, kapak yazısı ve her vurgunun dayanağını
-            gösteren doğrulama notları bulunur.
+            İlana özel CV’yi ve kapak yazısını dil modeli yazar; yalnızca değişmez Referans Ana CV’nizdeki
+            gerçek bilgileri kullanır. Her vurgunun dayanağı doğrulama notlarında görünür; Ana CV’de olmayan
+            bir yetkinlik çıkarsa sonuç reddedilir.
           </p>
         </div>
         <div className="row-tight">
@@ -103,6 +141,24 @@ export default function Studio({
             </Badge>
           )}
         </div>
+      </div>
+
+      <div className={`llm-status ${llmReady ? 'ready' : 'off'}`}>
+        <span className="llm-dot" aria-hidden="true" />
+        {health === null ? (
+          <span>Dil modeli durumu okunuyor…</span>
+        ) : llmReady ? (
+          <span>
+            Yazıcı: <strong>{health.crowdai.model}</strong>
+            <span className="muted small"> · {health.crowdai.base_url}</span>
+          </span>
+        ) : (
+          <span>
+            Dil modeli ayarlı değil. Ücretsiz yerel model için Ollama’yı kurun ve <span className="mono">.env</span>{' '}
+            dosyasına <span className="mono">LLM_BASE_URL=http://localhost:11434/v1</span> ile{' '}
+            <span className="mono">LLM_MODEL</span> yazın (README › Dil modeli). O zamana kadar şablonla üretilir.
+          </span>
+        )}
       </div>
 
       {message && <Alert kind="success">{message}</Alert>}
@@ -199,6 +255,7 @@ export default function Studio({
           </div>
 
           <div className="stack">
+            <ScrollFocus maxScale={1.28} label="İlana özel CV inceleme alanı">
             <Card
               title="İlana Özel ATS Uyumlu CV"
               subtitle="Düz metin, ATS ayrıştırıcılarına uygun."
@@ -208,29 +265,37 @@ export default function Studio({
                     className="btn btn-sm btn-primary"
                     type="button"
                     disabled={busy}
-                    onClick={() => generate(false)}
+                    onClick={() => generate(!!application)}
+                    title={llmReady ? 'Dil modeli ilana özel metni yazar' : 'Dil modeli ayarlı değil: şablonla üretilir'}
                   >
                     {busy ? <span className="spinner" /> : null}
-                    İçerik Üret
+                    {llmReady ? (application ? 'Dil modeliyle yeniden yaz' : 'Dil modeliyle yaz') : application ? 'Yeniden üret' : 'İçerik üret'}
                   </button>
-                  <button
-                    className="btn btn-sm"
-                    type="button"
-                    disabled={busy}
-                    onClick={() => generate(true)}
-                  >
-                    Yeniden Üret
-                  </button>
+                  {llmReady && (
+                    <button className="btn btn-sm" type="button" disabled={busy} onClick={() => generate(true, 'template')}>
+                      Şablonla üret
+                    </button>
+                  )}
                 </>
               }
             >
-              <div className="stack">
+              <div className={`stack studio-output${writing ? ' is-writing' : ''}`}>
+                {writing && (
+                  <div className="studio-writing" role="status">
+                    <span className="studio-writing-dots" aria-hidden="true">
+                      <i />
+                      <i />
+                      <i />
+                    </span>
+                    {llmReady ? 'Dil modeli ilana özel CV’nizi yazıyor…' : 'CV hazırlanıyor…'}
+                  </div>
+                )}
                 <textarea
                   className="textarea mono"
                   style={{ minHeight: 320 }}
                   value={cvText}
                   disabled={!application}
-                  placeholder="“İçerik Üret” ile ilana özel CV metnini oluşturun."
+                  placeholder="“Dil modeliyle yaz” ile ilana özel CV metnini oluşturun."
                   onChange={(e) => {
                     setCvText(e.target.value)
                     setDirty(true)
@@ -254,6 +319,7 @@ export default function Studio({
                 </div>
               </div>
             </Card>
+            </ScrollFocus>
 
             <Card
               title="Kapak Yazısı (Ön Yazı)"

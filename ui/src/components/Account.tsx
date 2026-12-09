@@ -11,7 +11,9 @@ function formatDate(iso: string): string {
     : date.toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
-export const ROLE_LABELS: Record<User['role'], string> = { admin: 'Geliştirici (admin)', user: 'Kullanıcı' }
+const PROVIDER_LABELS: Record<string, string> = { google: 'Google', linkedin: 'LinkedIn' }
+
+export const ROLE_LABELS: Record<User['role'], string> = { admin: 'Yönetici', user: 'Kullanıcı' }
 
 export default function Account({
   user,
@@ -75,11 +77,12 @@ export default function Account({
       return
     }
     void run('password', async () => {
-      const result = await api.changePassword(current, next)
+      const result = await api.changePassword(user.has_password ? current : '', next)
       setCurrent('')
       setNext('')
       setNext2('')
-      return result.message
+      if (!user.has_password) onUserChange({ ...user, has_password: true })
+      return user.has_password ? result.message : 'Parola belirlendi. Artık e-posta ve parolayla da giriş yapabilirsiniz.'
     })
   }
 
@@ -110,6 +113,22 @@ export default function Account({
               <dt>Rol</dt>
               <dd>
                 <Badge tone={user.role === 'admin' ? 'accent' : 'default'}>{ROLE_LABELS[user.role]}</Badge>
+                {user.is_owner && (
+                  <>
+                    {' '}
+                    <Badge tone="warning">Uygulama sahibi</Badge>
+                  </>
+                )}
+              </dd>
+              <dt>Giriş yöntemi</dt>
+              <dd>
+                {user.has_password && 'E-posta ve parola'}
+                {(overview?.linked_providers ?? []).map((id) => (
+                  <span key={id}>
+                    {' '}
+                    <Badge tone="accent">{PROVIDER_LABELS[id] ?? id}</Badge>
+                  </span>
+                ))}
               </dd>
               <dt>Kayıt tarihi</dt>
               <dd>{formatDate(user.created_at)}</dd>
@@ -131,18 +150,27 @@ export default function Account({
           </form>
         </Card>
 
-        <Card title="Parola değiştir" subtitle="Değiştirince diğer cihazlardaki oturumlarınız kapanır.">
+        <Card
+          title={user.has_password ? 'Parola değiştir' : 'Parola belirle'}
+          subtitle={
+            user.has_password
+              ? 'Değiştirince diğer cihazlardaki oturumlarınız kapanır.'
+              : 'Hesabınız Google/LinkedIn ile açıldı. Yönetici başvurusu ve yönetici girişi için bir parola belirleyin.'
+          }
+        >
           <form className="stack" onSubmit={savePassword}>
-            <Field label="Mevcut parola">
-              <input
-                className="input"
-                type="password"
-                required
-                autoComplete="current-password"
-                value={current}
-                onChange={(e) => setCurrent(e.target.value)}
-              />
-            </Field>
+            {user.has_password && (
+              <Field label="Mevcut parola">
+                <input
+                  className="input"
+                  type="password"
+                  required
+                  autoComplete="current-password"
+                  value={current}
+                  onChange={(e) => setCurrent(e.target.value)}
+                />
+              </Field>
+            )}
             <Field label="Yeni parola" hint="En az 8 karakter.">
               <input
                 className="input"
@@ -166,7 +194,7 @@ export default function Account({
             </Field>
             <div>
               <button className="btn btn-sm btn-primary" type="submit" disabled={busy !== null}>
-                {busy === 'password' && <Spinner />} Parolayı değiştir
+                {busy === 'password' && <Spinner />} {user.has_password ? 'Parolayı değiştir' : 'Parolayı belirle'}
               </button>
             </div>
           </form>
@@ -237,6 +265,114 @@ export default function Account({
           </div>
         </Card>
       </div>
+
+      {user.role !== 'admin' && <AdminRequestCard user={user} onUserChange={onUserChange} />}
     </div>
+  )
+}
+
+/** Yönetici olma başvurusu: ilk yönetici kurulum koduyla, sonrakiler sahibin onayıyla. */
+function AdminRequestCard({ user, onUserChange }: { user: User; onUserChange: (user: User) => void }) {
+  const [setupRequired, setSetupRequired] = useState(false)
+  const [password, setPassword] = useState('')
+  const [note, setNote] = useState('')
+  const [code, setCode] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    api
+      .authStatus()
+      .then((status) => setSetupRequired(status.setup_required))
+      .catch(() => undefined)
+  }, [])
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    setBusy(true)
+    setError(null)
+    setNotice(null)
+    try {
+      const result = await api.adminRequest({ password, note: note.trim(), setup_code: code.trim() })
+      setPassword('')
+      setNote('')
+      setCode('')
+      setNotice(result.message)
+      onUserChange(result.user)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Başvuru gönderilemedi.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const pending = user.admin_request === 'pending'
+  return (
+    <Card
+      title="Yönetici yetkisi"
+      subtitle={
+        setupRequired
+          ? 'Henüz uygulama sahibi yok: kurulum koduyla ilk yönetici siz olabilirsiniz.'
+          : 'Yönetim Paneli’ne erişim için başvurun; onayı uygulama sahibi verir.'
+      }
+    >
+      {notice && <Alert kind="success">{notice}</Alert>}
+      {error && <Alert kind="error">{error}</Alert>}
+      {pending && !setupRequired ? (
+        <p className="small" style={{ margin: 0 }}>
+          <Badge tone="warning">Onay bekliyor</Badge> Başvurunuz {formatDate(user.admin_request_at)} tarihinde
+          gönderildi. Uygulama sahibi onayladığında Yönetici girişi ile Yönetim Paneli’ne girebilirsiniz.
+        </p>
+      ) : (
+        <form className="stack" onSubmit={submit}>
+          {user.admin_request === 'rejected' && (
+            <Alert kind="warning">Önceki başvurunuz reddedildi. İsterseniz yeniden başvurabilirsiniz.</Alert>
+          )}
+          {setupRequired ? (
+            <Field
+              label="Kurulum kodu"
+              hint="Uygulamayı başlattığınız terminalde “YÖNETİCİ KURULUM KODU” satırında yazar."
+            >
+              <input
+                className="input mono"
+                required
+                maxLength={40}
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="XXXX-XXXX-XXXX"
+                value={code}
+                onChange={(e) => setCode(e.target.value.toUpperCase())}
+              />
+            </Field>
+          ) : (
+            <Field label="Not (isteğe bağlı)">
+              <textarea
+                className="input"
+                rows={2}
+                maxLength={300}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+              />
+            </Field>
+          )}
+          <Field label="Parolanız" hint="Başvuruyu sizin yaptığınızı doğrulamak için.">
+            <input
+              className="input"
+              type="password"
+              required
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </Field>
+          <div>
+            <button className="btn btn-sm btn-primary" type="submit" disabled={busy}>
+              {busy && <Spinner />} {setupRequired ? 'Kodu doğrula ve yönetici ol' : 'Yönetici olmak için başvur'}
+            </button>
+          </div>
+        </form>
+      )}
+    </Card>
   )
 }

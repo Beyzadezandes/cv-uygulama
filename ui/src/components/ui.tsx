@@ -32,12 +32,18 @@ export function Card({
 export function Badge({
   children,
   tone = 'default',
+  title,
 }: {
   children: ReactNode
   tone?: 'default' | 'accent' | 'success' | 'warning' | 'danger'
+  title?: string
 }) {
   const cls = tone === 'default' ? 'badge' : `badge badge-${tone}`
-  return <span className={cls}>{children}</span>
+  return (
+    <span className={cls} title={title}>
+      {children}
+    </span>
+  )
 }
 
 export function scoreTone(score: number): 'high' | 'mid' | 'low' {
@@ -93,12 +99,13 @@ export function Alert({
   return <div className={`alert alert-${kind}`}>{children}</div>
 }
 
-export function EmptyState({ message }: { message: string }) {
+export function EmptyState({ message, children }: { message: string; children?: ReactNode }) {
   return (
-    <div className="card-body">
+    <div className={`card-body ${children ? 'empty-state' : ''}`}>
       <p className="muted small" style={{ margin: 0 }}>
         {message}
       </p>
+      {children && <div className="row-tight">{children}</div>}
     </div>
   )
 }
