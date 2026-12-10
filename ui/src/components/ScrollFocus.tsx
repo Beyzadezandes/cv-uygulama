@@ -13,8 +13,11 @@ export function ScrollFocus({
   maxScale = 1.18,
   className = '',
   label,
+  enabled = true,
 }: {
   children: ReactNode
+  /** false: kart büyümez; büyümüşse yumuşakça yerine döner. */
+  enabled?: boolean
   maxScale?: number
   className?: string
   label?: string
@@ -47,7 +50,7 @@ export function ScrollFocus({
       const slack = Math.max(0, (r.height - visH) / 2)
       const dist = Math.max(0, Math.abs(r.top + r.height / 2 - mid) - slack)
       const raw = 1 - Math.min(1, dist / (vh * 0.55))
-      const target = raw * raw * (3 - 2 * raw) // yumuşak geçiş (smoothstep)
+      const target = enabled ? raw * raw * (3 - 2 * raw) : 0 // yumuşak geçiş (smoothstep)
       // Kaydırmayı yumuşatarak izle: ani sıçrama olmaz, kare kare akar.
       current += (target - current) * (reduce.matches ? 1 : 0.22)
       if (Math.abs(target - current) < 0.002) current = target
@@ -81,7 +84,7 @@ export function ScrollFocus({
       window.removeEventListener('resize', schedule)
       ro.disconnect()
     }
-  }, [maxScale])
+  }, [maxScale, enabled])
 
   return (
     <div ref={outer} className={`scroll-focus ${className}`.trim()}>

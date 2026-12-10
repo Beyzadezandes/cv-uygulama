@@ -11,6 +11,7 @@ import Studio from './components/Studio'
 import GeneratedCvs from './components/GeneratedCvs'
 import Approval from './components/Approval'
 import ProxySettings from './components/ProxySettings'
+import StarField from './components/StarField'
 import Automation from './components/Automation'
 import Inbox from './components/Inbox'
 import AdminPanel from './components/AdminPanel'
@@ -126,7 +127,8 @@ const STEP_OF: Partial<Record<SectionKey, StepKey>> = {
 function readLocation(): { section: SectionKey | null; jobId: string | null } {
   const match = window.location.hash.match(/^#\/([a-z]+)(?:\/([^/?#]+))?/)
   if (!match) return { section: null, jobId: null }
-  const raw = match[1] === 'jobs' ? 'review' : match[1]
+  // #/yonetim: yönetici giriş adresi; girişten sonra Yönetim Paneli açılır.
+  const raw = match[1] === 'jobs' ? 'review' : match[1] === 'yonetim' ? 'admin' : match[1]
   const section = ALL_SECTIONS.has(raw as SectionKey) ? (raw as SectionKey) : null
   return { section, jobId: section === 'review' && match[2] ? decodeURIComponent(match[2]) : null }
 }
@@ -349,6 +351,8 @@ function Workspace({
   const [jobPicked, setJobPicked] = useState(false)
   const [application, setApplication] = useState<TailoredApplication | null>(null)
   const [applications, setApplications] = useState<ApplicationView[]>([])
+  const applicationsRef = useRef<ApplicationView[]>([])
+  applicationsRef.current = applications
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -445,7 +449,32 @@ function Workspace({
   const pickJob = useCallback(async (jobId: string, decision: PickDecision) => {
     const updated = await api.pickJob(jobId, decision)
     setJobs((prev) => prev.map((job) => (job.id === jobId ? { ...job, pick: updated.pick, picked_at: updated.picked_at } : job)))
+    // Seçilen ilan bu turun ilanı olur: adım çubuğu onunla ilerler.
+    if (updated.pick === 'picked') {
+      setSelectedJobId(jobId)
+      setJobPicked(true)
+      const existing = applicationsRef.current.find((app) => app.job_id === jobId)
+      setApplication(existing ? (existing as unknown as TailoredApplication) : null)
+    }
   }, [])
+
+  // Adım çubuğu tüm geçmişi değil, şu an üzerinde çalışılan ilanı izler:
+  // ilan seçilince 2, o ilanın CV'si üretilince 3, onaylanınca 4 tamamlanır.
+  const cycleApplication = useMemo(() => {
+    if (!jobPicked || !selectedJobId) return null
+    const latest = applications.find((app) => app.job_id === selectedJobId)
+    if (latest) return latest
+    return application && application.job_id === selectedJobId ? application : null
+  }, [jobPicked, selectedJobId, applications, application])
+  const cycleApproved = cycleApplication?.approval_status === 'approved'
+
+  // Bir ilanın döngüsü bittikten sonra İlan seç'e dönülünce çubuk baştan başlar.
+  useEffect(() => {
+    if (section === 'review' && cycleApproved) {
+      setJobPicked(false)
+      setApplication(null)
+    }
+  }, [section, cycleApproved])
 
   const workflowSteps: WorkflowStep<StepKey>[] = useMemo(() => {
     const hasBaseCv = Boolean(baseCv.full_name || baseCv.experience.length || baseCv.raw_text)
@@ -455,22 +484,22 @@ function Workspace({
         key: 'review',
         label: 'İlan seç',
         hint: 'İlanları inceleyip seçin',
-        done: jobPicked || applications.length > 0 || pickedJobs.length > 0,
+        done: jobPicked && selectedJobId !== null,
       },
       {
         key: 'studio',
         label: 'İlana özel CV',
         hint: 'CV ve kapak yazısını üretin',
-        done: application !== null || applications.length > 0,
+        done: cycleApplication !== null,
       },
       {
         key: 'approval',
         label: 'Onay & başvuru',
         hint: 'Onaylayın ve ilana başvurun',
-        done: applications.some((item) => item.approval_status === 'approved'),
+        done: cycleApproved,
       },
     ]
-  }, [baseCv, jobPicked, application, applications, pickedJobs])
+  }, [baseCv, jobPicked, selectedJobId, cycleApplication, cycleApproved])
 
   const selectedJob = useMemo(
     () => jobs.find((job) => job.id === selectedJobId) ?? null,
@@ -534,6 +563,8 @@ function Workspace({
 
   return (
     <div className="app app-top">
+      <div className="ambient-glow" aria-hidden="true" />
+      <StarField />
       <JobPeek
         job={peekJob}
         onClose={closePeek}
@@ -545,6 +576,15 @@ function Workspace({
           setPeekJobId(null)
           selectJob(jobId)
         }}
+        onPick={pickJob}
+        onNext={(jobId) => {
+          // Sıradaki incelenmemiş ilan: en yüksek uyumdan başlayarak.
+          const next = jobs
+            .filter((job) => !job.pick && job.id !== jobId)
+            .sort((a, b) => (b.analysis?.match_score ?? -1) - (a.analysis?.match_score ?? -1))[0]
+          setPeekJobId(next ? next.id : null)
+        }}
+        offline={offline}
       />
       {exitHint && (
         <div className="exit-hint" role="status">
@@ -651,6 +691,7 @@ function Workspace({
             onPick={pickJob}
             onGenerate={selectJob}
             onFind={() => setSection('find')}
+            onJobsChanged={reloadJobs}
           />
         )}
 
@@ -677,6 +718,8 @@ function Workspace({
             application={application}
             onApplicationChange={handleTailored}
             onGoToApproval={() => setSection('approval')}
+            pickedJobs={jobs.filter((item) => item.pick === 'picked')}
+            onSelectJob={selectJob}
           />
         )}
 

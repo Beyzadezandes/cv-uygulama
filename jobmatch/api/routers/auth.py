@@ -256,7 +256,7 @@ def _bounce(target: str) -> HTMLResponse:
     body = (
         "<!doctype html><meta charset='utf-8'>"
         f"<meta http-equiv='refresh' content='0;url={safe}'>"
-        "<title>Kariyerizi</title>"
+        "<title>Kariyerizin</title>"
         f"<p style='font-family:system-ui;padding:24px'>Yönlendiriliyorsunuz… <a href='{safe}'>Devam</a></p>"
     )
     response = HTMLResponse(body, headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})

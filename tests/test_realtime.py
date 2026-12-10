@@ -246,3 +246,23 @@ def test_old_database_is_migrated(tmp_path):
     assert job is not None and job.last_seen_at == "2026-01-01T00:00:00+00:00"
     cols = {row[1] for row in store._conn.execute("PRAGMA table_info(job_analyses)").fetchall()}
     assert "job_hash" in cols
+
+
+def test_keyed_api_quota_429_cools_down_without_retry(db, monkeypatch):
+    """Jooble gibi anahtarlı kaynak kota dolunca (429) aynı turda ve sonraki turlarda ısrar etmez."""
+    settings = _env(monkeypatch, SCRAPER_SOURCES="jooble", JOOBLE_API_KEY="test-key-123")
+    calls = []
+
+    def handler(request):
+        calls.append(str(request.url))
+        return httpx.Response(429, json={"message": "Daily request limit exceeded"})
+
+    svc = _service(settings, db, handler, proxies=["http://p1.local:8080"])
+    jobs, run = svc.scrape(query="python", limit=5)
+    assert jobs == []
+    assert len(calls) == 1, "429 aynı istekte veya proxy ile yeniden denenmemeli"
+    assert all("test-key-123" not in note for note in run.notes)
+
+    jobs, run = svc.scrape(query="java", limit=5)
+    assert len(calls) == 1, "dinlenme süresince başka sorguyla da ağa çıkılmamalı"
+    assert any("istek sınırı doldu" in note for note in run.notes)

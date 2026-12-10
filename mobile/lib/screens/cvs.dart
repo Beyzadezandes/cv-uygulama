@@ -4,9 +4,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../pdf.dart';
 import '../widgets/k_logo.dart';
 import '../widgets/ui.dart';
 import 'home.dart';
@@ -20,6 +22,23 @@ class CvsScreen extends StatefulWidget {
 }
 
 class CvsScreenState extends State<CvsScreen> {
+  String? _opening;
+
+  Future<void> _open(GeneratedCv cv) async {
+    if (_opening != null) return;
+    setState(() => _opening = cv.id);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await downloadAndOpenPdf(widget.home.widget.api, cv);
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message), behavior: SnackBarBehavior.floating));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('PDF açılamadı: $e'), behavior: SnackBarBehavior.floating));
+    } finally {
+      if (mounted) setState(() => _opening = null);
+    }
+  }
+
   static const _status = {
     'ready': ('Hazır', Icons.check_circle_outline, Color(0xFF2E9E6E)),
     'failed': ('Hata', Icons.error_outline, Color(0xFFC8664E)),
@@ -53,6 +72,16 @@ class CvsScreenState extends State<CvsScreen> {
                   child: Card(
                     margin: const EdgeInsets.only(bottom: 8),
                     child: ListTile(
+                      onTap: cv.status == 'ready' ? () => _open(cv) : null,
+                      trailing: cv.status != 'ready'
+                          ? null
+                          : _opening == cv.id
+                              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+                              : IconButton(
+                                  tooltip: 'PDF’i indir ve aç',
+                                  icon: const Icon(Icons.download_outlined),
+                                  onPressed: () => _open(cv),
+                                ),
                       leading: Icon(status.$2, color: status.$3),
                       title: Text(cv.jobTitle.isEmpty ? 'CV' : cv.jobTitle, maxLines: 2, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
@@ -91,6 +120,14 @@ class _TailorScreenState extends State<TailorScreen> {
   Tailored? _result;
   bool _writing = false;
   bool _savingPdf = false;
+  bool _pdfReady = false;
+
+  bool get _hasJobPage => widget.job.applyUrl.startsWith('https://') || widget.job.applyUrl.startsWith('http://');
+
+  Future<void> _openJobPage() async {
+    final ok = await launchUrl(Uri.parse(widget.job.applyUrl), mode: LaunchMode.externalApplication);
+    if (!ok && mounted) setState(() => _error = 'İlan sayfası açılamadı.');
+  }
   String? _error;
   String? _note;
 
@@ -139,11 +176,22 @@ class _TailorScreenState extends State<TailorScreen> {
       _error = null;
     });
     try {
-      await widget.api.generateCv(widget.job.id);
+      final cv = await widget.api.generateCv(widget.job.id);
       await widget.onSaved();
-      setState(() => _note = 'PDF hazır: "CV’lerim" sekmesinde. Başvuru sizin onayınız olmadan gönderilmez.');
+      if (cv.status != 'ready') {
+        setState(() => _error = cv.error.isNotEmpty ? cv.error : 'PDF oluşturulamadı.');
+        return;
+      }
+      await downloadAndOpenPdf(widget.api, cv);
+      if (mounted) setState(() => _pdfReady = true);
+      if (mounted) {
+        setState(() => _note = 'PDF telefonunuza kaydedildi ve açıldı; “CV’lerim” sekmesinden yeniden açabilirsiniz. '
+            'Başvuru sizin onayınız olmadan gönderilmez.');
+      }
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'PDF açılamadı: $e');
     } finally {
       if (mounted) setState(() => _savingPdf = false);
     }
@@ -195,8 +243,20 @@ class _TailorScreenState extends State<TailorScreen> {
                         FilledButton.tonalIcon(
                           onPressed: _savingPdf ? null : _makePdf,
                           icon: const Icon(Icons.picture_as_pdf_outlined),
-                          label: Text(_savingPdf ? 'PDF hazırlanıyor…' : 'PDF CV oluştur'),
+                          label: Text(_savingPdf ? 'PDF hazırlanıyor…' : 'PDF oluştur ve indir'),
                         ),
+                        if (_pdfReady && _hasJobPage) ...[
+                          const SizedBox(height: 10),
+                          FilledButton.icon(
+                            onPressed: _openJobPage,
+                            icon: const Icon(Icons.open_in_new),
+                            label: const Text('İlan sayfasına git ve başvur'),
+                          ),
+                          const SizedBox(height: 4),
+                          Text('Başvuruyu ilan sayfasında siz gönderirsiniz; uygulama sizin adınıza başvurmaz.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(fontSize: 12, color: Palette.slate.withValues(alpha: 0.6))),
+                        ],
                       ]),
           ),
         ]),

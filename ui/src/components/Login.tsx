@@ -55,10 +55,15 @@ function rememberAccount() {
   }
 }
 
+/** Yönetici girişi ayrı adreste açılır: …/#/yonetim. Kullanıcı ekranında bağlantısı yoktur. */
+export const ADMIN_LOGIN_HASH = '#/yonetim'
+const atAdminAddress = () => window.location.hash.startsWith(ADMIN_LOGIN_HASH)
+
 export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User) => void; offline: boolean }) {
   // Yönetici girişi seçilince ekranın rengi değişir (yönetici alanı renkleri).
   // Bu tarayıcıda hiç giriş yapılmadıysa ilk ekran "Kayıt ol" sekmesidir.
   const [mode, setMode] = useState<Mode>(() => {
+    if (atAdminAddress()) return 'admin'
     try {
       return localStorage.getItem(KNOWN_ACCOUNT) === '1' ? 'login' : 'register'
     } catch {
@@ -99,6 +104,24 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
     if (mode === 'admin' || mode === 'apply') document.documentElement.setAttribute('data-zone', 'admin')
     else document.documentElement.removeAttribute('data-zone')
   }, [mode])
+
+  // Adres değişince (ör. elle #/yonetim yazılınca) doğru giriş ekranına geçilir.
+  useEffect(() => {
+    const onHash = () =>
+      setMode((m) => {
+        const admin = m === 'admin' || m === 'apply'
+        if (atAdminAddress() && !admin) return 'admin'
+        if (!atAdminAddress() && admin) return 'login'
+        return m
+      })
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  const leaveAdminAddress = () => {
+    window.location.hash = '#/'
+    switchMode('login')
+  }
 
   const switchMode = (next: Mode) => {
     setMode(next)
@@ -192,7 +215,7 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
       <IntroCanvas onExploded={noop} reducedMotion={reducedMotion} skip />
 
       {(
-        <aside className="auth-pitch" aria-label="Kariyerİzi">
+        <aside className="auth-pitch" aria-label="Kariyerİzin">
           <Wordmark className="auth-pitch-wordmark" />
           <p>Tek bir Referans Ana CV’den, her ilana özel ATS uyumlu özgeçmiş.</p>
           <span className="auth-pitch-tags">Otomatik ilan · AI eşleştirme · İnsan onayı</span>
@@ -278,7 +301,7 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
             {status && enabledProviders.size < ALL_PROVIDERS.length && (
               <p className="small muted oauth-note">
                 Pasif görünen sağlayıcı için yöneticinin <span className="mono">.env</span> dosyasına istemci
-                anahtarlarını eklemesi gerekir (README › Google / LinkedIn ile giriş).
+                anahtarlarını eklemesi gerekir (docs/KILAVUZ.md › Google ve LinkedIn ile giriş).
               </p>
             )}
             <div className="oauth-divider">
@@ -386,9 +409,11 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
               ← Yönetici girişine dön
             </button>
           )}
-          <button className="link-btn small" type="button" onClick={() => switchMode(isAdminZone ? 'login' : 'admin')}>
-            {isAdminZone ? '← Kullanıcı girişine dön' : 'Yönetici girişi'}
-          </button>
+          {isAdminZone && (
+            <button className="link-btn small" type="button" onClick={leaveAdminAddress}>
+              ← Kullanıcı girişine dön
+            </button>
+          )}
         </div>
 
         {!registrationOpen && (
@@ -396,7 +421,8 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
         )}
         {setupRequired && mode !== 'apply' && (
           <p className="small muted auth-foot">
-            Henüz yönetici yok. İlk yönetici, Yönetici girişi › “İlk yöneticiyi kurulum koduyla belirle” bölümüne
+            Henüz yönetici yok. İlk yönetici, yönetici adresindeki (<span className="mono">{ADMIN_LOGIN_HASH}</span>) “İlk
+            yöneticiyi kurulum koduyla belirle” bölümüne
             sunucu terminalindeki kurulum kodunu girerek onaylanır.
           </p>
         )}

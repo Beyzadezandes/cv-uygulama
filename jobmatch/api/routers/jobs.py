@@ -6,8 +6,10 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from jobmatch.api.dependencies import get_scraper, get_storage
+from jobmatch.core.expiry import expiry_state
 from jobmatch.sources.deep_links import prepare_apply_link
 from jobmatch.core.models import (
+    JobTranslation,
     AnalysisSummary,
     ApplyLink,
     JobDetail,
@@ -38,8 +40,11 @@ def _view(job: JobPosting, storage: Storage, analyses, applications, selections=
         job_id=job.id,
         description=job.description,
     )
+    expiry, expiry_note = expiry_state(job.expires_at, job.created_at, job.last_seen_at)
     return JobPostingView(
         **job.model_dump(),
+        expiry=expiry,
+        expiry_note=expiry_note,
         analysis=(
             AnalysisSummary(
                 id=analysis.id,
@@ -204,3 +209,28 @@ def get_apply_link(job_id: str, storage: Storage = Depends(get_storage)) -> Appl
         job_id=job.id,
         description=job.description,
     )
+
+
+@router.post(
+    "/jobs/{job_id}/translate",
+    response_model=JobTranslation,
+    summary="İlanı Türkçeye çevirir (dil modeliyle; çeviri saklanır)",
+)
+def translate_job_endpoint(job_id: str, storage: Storage = Depends(get_storage)) -> JobTranslation:
+    from jobmatch.cv.translate import translate_job
+    from jobmatch.integrations.crowdai import CrowdAIError, CrowdAINotConfigured
+
+    job = storage.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="İlan bulunamadı.")
+    if job.description_tr:
+        return JobTranslation(title=job.title_tr or job.title, description=job.description_tr, cached=True)
+    try:
+        title, description = translate_job(job)
+    except CrowdAINotConfigured as exc:
+        raise HTTPException(status_code=400, detail="Çeviri için dil modeli ayarlı değil (.env › LLM_BASE_URL, LLM_MODEL).") from exc
+    except CrowdAIError as exc:
+        raise HTTPException(status_code=502, detail=f"Çeviri yapılamadı: {exc}") from exc
+    storage.save_job_translation(job.id, title, description)
+    return JobTranslation(title=title, description=description, cached=False)
+

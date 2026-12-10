@@ -8,6 +8,7 @@ eşlenir; karmaşık alanlar JSON metni olarak saklanır.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -64,7 +65,10 @@ CREATE TABLE IF NOT EXISTS job_postings (
     is_demo        INTEGER NOT NULL DEFAULT 0,
     created_at     TEXT NOT NULL DEFAULT '',
     last_seen_at   TEXT NOT NULL DEFAULT '',
-    updated_at     TEXT NOT NULL DEFAULT ''
+    updated_at     TEXT NOT NULL DEFAULT '',
+    expires_at     TEXT NOT NULL DEFAULT '',
+    title_tr       TEXT NOT NULL DEFAULT '',
+    description_tr TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_job_postings_hash ON job_postings(content_hash);
 CREATE INDEX IF NOT EXISTS idx_job_postings_status ON job_postings(status);
@@ -290,6 +294,9 @@ USER_SCOPED_SETTINGS = frozenset({"email_digest", "email_digest_state", "imap", 
 _MIGRATIONS = (
     ("job_postings", "last_seen_at", "TEXT NOT NULL DEFAULT ''"),
     ("job_postings", "updated_at", "TEXT NOT NULL DEFAULT ''"),
+    ("job_postings", "expires_at", "TEXT NOT NULL DEFAULT ''"),
+    ("job_postings", "title_tr", "TEXT NOT NULL DEFAULT ''"),
+    ("job_postings", "description_tr", "TEXT NOT NULL DEFAULT ''"),
     ("scrape_runs", "updated", "INTEGER NOT NULL DEFAULT 0"),
     ("scrape_runs", "notes", "TEXT NOT NULL DEFAULT '[]'"),
     ("job_analyses", "job_hash", "TEXT NOT NULL DEFAULT ''"),
@@ -750,6 +757,12 @@ class Storage:
             value = (fields.get(name) or "").strip()
             if value and value != getattr(job, name):
                 changes[name] = value
+        expires = (fields.get("expires_at") or "").strip()
+        if expires and expires != job.expires_at:
+            changes["expires_at"] = expires
+        if "description" in changes or "title" in changes:
+            changes["title_tr"] = ""
+            changes["description_tr"] = ""
         if changes and fields.get("content_hash"):
             changes["content_hash"] = fields["content_hash"]
         job_changed = bool(changes)
@@ -797,6 +810,61 @@ class Storage:
                 cursor.execute("DELETE FROM job_selections WHERE job_id = ?", (job_id,))
                 cursor.execute("DELETE FROM job_postings WHERE id = ?", (job_id,))  # analizler CASCADE
         return len(ids)
+
+    #: Silinmeyecek ilanlar: herhangi bir kullanıcının seçtiği, başvuru/CV hazırlanmış olanlar.
+    _KEPT_JOB_SQL = (
+        "j.id IN (SELECT job_id FROM job_picks WHERE decision = 'picked') "
+        "OR j.id IN (SELECT job_id FROM tailored_applications) "
+        "OR j.id IN (SELECT job_id FROM generated_cvs)"
+    )
+
+    #: "Geç" denen ilanlar bu kadar gün saklanır: silinirse kaynakta hâlâ yayında olan
+    #: ilan ertesi çekimde "yeni" diye geri gelirdi.
+    PASSED_KEEP_DAYS = 30
+
+    def purge_unkept_jobs(self, created_before: str) -> int:
+        """Günlük yenileme: `created_before` öncesinde eklenmiş, kimsenin seçmediği ve
+        üzerinde başvuru/CV olmayan incelenmemiş ilanları siler. Geçilen ilanlar
+        `PASSED_KEEP_DAYS` gün tutulur (geri gelmesinler diye). Demo ilanlara dokunmaz."""
+        passed_cutoff = (
+            datetime.fromisoformat(created_before) - timedelta(days=self.PASSED_KEEP_DAYS)
+        ).isoformat()
+        with self._cursor() as cursor:
+            rows = cursor.execute(
+                f"SELECT j.id FROM job_postings j WHERE j.is_demo = 0 AND j.created_at < ? "
+                f"AND NOT ({self._KEPT_JOB_SQL}) "
+                "AND NOT (j.created_at >= ? AND j.id IN (SELECT job_id FROM job_picks WHERE decision = 'passed'))",
+                (created_before, passed_cutoff),
+            ).fetchall()
+            ids = [row[0] for row in rows]
+            for job_id in ids:
+                cursor.execute("DELETE FROM job_selections WHERE job_id = ?", (job_id,))
+                cursor.execute("DELETE FROM job_postings WHERE id = ?", (job_id,))  # bağlı kayıtlar CASCADE
+        return len(ids)
+
+    def count_jobs_since(self, created_since: str) -> int:
+        with self._cursor() as cursor:
+            row = cursor.execute(
+                "SELECT COUNT(*) FROM job_postings WHERE is_demo = 0 AND created_at >= ?", (created_since,)
+            ).fetchone()
+        return int(row[0] if row else 0)
+
+    def undecided_jobs_since(self, created_since: str) -> int:
+        """`created_since` sonrası eklenen ve henüz hiçbir kullanıcının seç/geç demediği ilan sayısı."""
+        with self._cursor() as cursor:
+            row = cursor.execute(
+                "SELECT COUNT(*) FROM job_postings j WHERE j.is_demo = 0 AND j.created_at >= ? "
+                "AND j.id NOT IN (SELECT job_id FROM job_picks WHERE decision IN ('picked', 'passed'))",
+                (created_since,),
+            ).fetchone()
+        return int(row[0] if row else 0)
+
+    def save_job_translation(self, job_id: str, title_tr: str, description_tr: str) -> None:
+        with self._cursor() as cursor:
+            cursor.execute(
+                "UPDATE job_postings SET title_tr = ?, description_tr = ? WHERE id = ?",
+                (title_tr, description_tr, job_id),
+            )
 
     def delete_job(self, job_id: str) -> None:
         with self._cursor() as cursor:
@@ -1299,11 +1367,17 @@ class Storage:
             cursor.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
     def user_scopes(self) -> List[str]:
-        """Arka plan işlerinin dolaşacağı kullanıcılar: etkin hesaplar + sahipsiz eski veri."""
+        """Arka plan işlerinin dolaşacağı kullanıcılar: etkin hesaplar; hiç hesap yoksa sahipsiz eski veri.
+
+        Hesap varken sahipsiz (giriş sistemi öncesi) veriyi kimse göremez; onun için de analiz
+        yapmak her turu boşuna iki katına çıkarıyordu.
+        """
         with self._cursor() as cursor:
             ids = [row[0] for row in cursor.execute("SELECT id FROM users WHERE is_active = 1 ORDER BY rowid")]
             legacy = cursor.execute("SELECT 1 FROM base_cv WHERE user_id = '' LIMIT 1").fetchone()
-        return ([""] if legacy else []) + ids
+        if ids:
+            return ids
+        return [""] if legacy else []
 
     def claim_unowned_data(self, user_id: str) -> Dict[str, int]:
         """Hesaba bağlı olmayan (giriş sistemi öncesi) verileri bu kullanıcıya aktarır.

@@ -7,9 +7,12 @@ import {
   STONES,
   VIEW,
   SHAPE_BOUNDS,
+  GLASS,
   centroid,
-  facetTint,
   facets,
+  glassTint,
+  insetPolygon,
+  rgba,
   starFacets,
   starPoints,
   stepAnchor,
@@ -150,70 +153,107 @@ function newCanvas(w: number, h: number) {
   return canvas
 }
 
-/** Gerçekçi kristal: taban gradyanı + ışığa göre gölgelenmiş fasetler + cam tabla + kenarlar. */
+/**
+ * Gerçekçi saydam cam: gövde arkasını gösterecek kadar saydam, kalın camın iç yansıması,
+ * ışığa göre gölgelenmiş fasetler, cam tabla, Fresnel kenar parlaması ve kenarlarda hafif
+ * renk kırılması (dispersiyon).
+ */
 function paintCrystal(g: CanvasRenderingContext2D, shape: CrystalShape) {
   const b = SHAPE_BOUNDS(shape.points)
+  // Saydam gövde: üstte daha ince (açık), altta daha kalın (yoğun) cam.
   const base = g.createLinearGradient(b.minX, b.minY, b.maxX, b.maxY)
-  base.addColorStop(0, shape.fill[0])
-  base.addColorStop(1, shape.fill[1])
+  base.addColorStop(0, rgba(shape.fill[0], GLASS.body))
+  base.addColorStop(1, rgba(shape.fill[1], GLASS.bodyDeep))
   tracePolygon(g, shape.points)
   g.fillStyle = base
   g.fill()
+  // Camın içinden geçen ışık: ortası hafif aydınlık.
+  const [cx, cy] = [(b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2]
+  const inner = g.createRadialGradient(cx - (b.maxX - b.minX) * 0.15, cy - (b.maxY - b.minY) * 0.2, 0, cx, cy, Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.7)
+  inner.addColorStop(0, 'rgba(255,255,255,0.28)')
+  inner.addColorStop(1, 'rgba(255,255,255,0)')
+  tracePolygon(g, shape.points)
+  g.fillStyle = inner
+  g.fill()
   const { ring, table } = facets(shape.points)
   for (const facet of ring) {
-    for (const tint of facetTint(facet.shade)) {
+    for (const tint of glassTint(facet.shade)) {
       tracePolygon(g, facet.points)
       g.fillStyle = tint
       g.fill()
     }
   }
+  // Kalın camın iç yüzeyi: kenara paralel ince renkli yansıma.
+  tracePolygon(g, insetPolygon(shape.points))
+  g.lineJoin = 'round'
+  g.lineWidth = 5
+  g.strokeStyle = rgba(shape.edge, 0.32)
+  g.stroke()
   const tb = SHAPE_BOUNDS(table)
   const glass = g.createLinearGradient(tb.minX, tb.minY, tb.maxX, tb.maxY)
-  glass.addColorStop(0, 'rgba(255,255,255,0.62)')
-  glass.addColorStop(0.38, 'rgba(255,255,255,0.1)')
-  glass.addColorStop(0.52, 'rgba(255,255,255,0.45)')
-  glass.addColorStop(0.58, 'rgba(255,255,255,0.05)')
-  glass.addColorStop(1, 'rgba(255,255,255,0.18)')
+  glass.addColorStop(0, 'rgba(255,255,255,0.55)')
+  glass.addColorStop(0.38, 'rgba(255,255,255,0.06)')
+  glass.addColorStop(0.5, 'rgba(255,255,255,0.5)')
+  glass.addColorStop(0.56, 'rgba(255,255,255,0.03)')
+  glass.addColorStop(1, 'rgba(255,255,255,0.14)')
   tracePolygon(g, table)
   g.fillStyle = glass
   g.fill()
-  g.lineJoin = 'round'
-  g.lineWidth = 3.5
-  g.strokeStyle = 'rgba(255,255,255,0.78)'
+  g.lineWidth = 3
+  g.strokeStyle = 'rgba(255,255,255,0.7)'
   g.stroke()
   g.beginPath()
   shape.points.forEach(([x, y], i) => {
     g.moveTo(x, y)
     g.lineTo(table[i][0], table[i][1])
   })
-  g.lineWidth = 2.5
-  g.strokeStyle = 'rgba(255,255,255,0.55)'
+  g.lineWidth = 2
+  g.strokeStyle = 'rgba(255,255,255,0.45)'
   g.stroke()
+  // Işığa bakan kenarlarda parlak çizgi (speküler).
   for (const facet of ring) {
     if (facet.shade < 0.25) continue
     g.beginPath()
     g.moveTo(facet.points[0][0], facet.points[0][1])
     g.lineTo(facet.points[1][0], facet.points[1][1])
-    g.lineWidth = 9
-    g.strokeStyle = `rgba(255,255,255,${(0.55 * facet.shade).toFixed(3)})`
+    g.lineWidth = 8
+    g.strokeStyle = `rgba(255,255,255,${(0.7 * facet.shade).toFixed(3)})`
     g.stroke()
   }
+  // Dispersiyon: kenar ışığı şeftali ve su yeşiline hafifçe ayrışır.
+  g.save()
+  g.translate(2.4, 1.6)
   tracePolygon(g, shape.points)
-  g.lineWidth = 6.5
-  g.strokeStyle = shape.edge
+  g.lineWidth = 3
+  g.strokeStyle = 'rgba(229,147,121,0.45)'
+  g.stroke()
+  g.translate(-4.8, -3.2)
+  tracePolygon(g, shape.points)
+  g.strokeStyle = 'rgba(98,181,184,0.5)'
+  g.stroke()
+  g.restore()
+  // Fresnel: dış kenar koyu renkli, hemen içinde beyaz ışık çizgisi.
+  tracePolygon(g, shape.points)
+  g.lineWidth = 6
+  g.strokeStyle = rgba(shape.edge, 0.85)
+  g.stroke()
+  tracePolygon(g, insetPolygon(shape.points, 0.975))
+  g.lineWidth = 2.2
+  g.strokeStyle = `rgba(255,255,255,${GLASS.rim})`
   g.stroke()
 }
 
 function paintStar(g: CanvasRenderingContext2D) {
   const pts = starPoints()
   const fill = g.createRadialGradient(STAR.cx, STAR.cy, 0, STAR.cx, STAR.cy, STAR.outer)
-  fill.addColorStop(0, '#FFFFFF')
-  fill.addColorStop(1, '#9FD6D8')
+  fill.addColorStop(0, 'rgba(255,255,255,0.95)')
+  fill.addColorStop(0.45, 'rgba(234,248,248,0.6)')
+  fill.addColorStop(1, 'rgba(159,214,216,0.45)')
   tracePolygon(g, pts)
   g.fillStyle = fill
   g.fill()
   for (const facet of starFacets(pts)) {
-    for (const tint of facetTint(facet.shade)) {
+    for (const tint of glassTint(facet.shade)) {
       tracePolygon(g, facet.points)
       g.fillStyle = tint
       g.fill()
@@ -221,8 +261,12 @@ function paintStar(g: CanvasRenderingContext2D) {
   }
   tracePolygon(g, pts)
   g.lineJoin = 'round'
-  g.lineWidth = 7
-  g.strokeStyle = '#5FAEB2'
+  g.lineWidth = 6
+  g.strokeStyle = 'rgba(95,174,178,0.85)'
+  g.stroke()
+  tracePolygon(g, insetPolygon(pts, 0.96))
+  g.lineWidth = 2
+  g.strokeStyle = 'rgba(255,255,255,0.9)'
   g.stroke()
 }
 

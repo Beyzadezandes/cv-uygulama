@@ -1,5 +1,5 @@
 name: kariyerizi
-description: Kariyerizi mobil uygulaması (Android / iOS). Web sitesiyle aynı FastAPI sunucusunu kullanır.
+description: Kariyerizin mobil uygulaması (Android / iOS). Web sitesiyle aynı FastAPI sunucusunu kullanır.
 publish_to: none
 version: 1.0.0+1
 
@@ -14,6 +14,8 @@ dependencies:
   url_launcher: ^6.3.0
   app_links: ^6.3.0
   crypto: ^3.0.3
+  path_provider: ^2.1.6
+  open_filex: ^5.0.0
 
 dev_dependencies:
   flutter_test:

@@ -108,6 +108,21 @@ export default function AdminPanel({
     void load()
   }, [load, refreshKey])
 
+  /** Okunmuş bildirimleri siler. Hiç okunmuş yoksa (hepsi yeni) onay alıp önce okundu sayar, sonra siler. */
+  const clearNotifications = () => {
+    const items = notifications?.items ?? []
+    const readCount = items.filter((item) => item.read_at).length
+    if (readCount === 0) {
+      const unread = notifications?.unread ?? items.length
+      if (!window.confirm(`Okunmuş bildirim yok. Okunmamış ${unread} bildirimin tümü silinsin mi?`)) return
+      return run('clear', async () => {
+        await api.markNotificationsRead()
+        return api.clearReadNotifications()
+      })
+    }
+    return run('clear', () => api.clearReadNotifications())
+  }
+
   const run = async (key: string, action: () => Promise<{ message: string }>, changesData = false) => {
     setBusy(key)
     setNotice(null)
@@ -131,7 +146,7 @@ export default function AdminPanel({
       await api.decideAdminRequest(item.id, approve)
       return {
         message: approve
-          ? `${item.email} artık yönetici. Yönetici girişi ile Yönetim Paneli’ne girebilir.`
+          ? `${item.email} artık yönetici. yönetici adresinden (/#/yonetim) Yönetim Paneli’ne girebilir.`
           : `${item.email} başvurusu reddedildi.`,
       }
     })
@@ -433,8 +448,13 @@ export default function AdminPanel({
               <button
                 className="btn btn-sm btn-ghost"
                 type="button"
-                disabled={busy !== null}
-                onClick={() => void run('clear', () => api.clearReadNotifications())}
+                disabled={busy !== null || !notifications?.items.length}
+                onClick={() => void clearNotifications()}
+                title={
+                  notifications?.unread
+                    ? 'Okunmuş bildirimleri siler; hepsi okunmamışsa onayınızla tümünü temizler'
+                    : 'Okunmuş bildirimleri siler'
+                }
               >
                 Okunanları temizle
               </button>

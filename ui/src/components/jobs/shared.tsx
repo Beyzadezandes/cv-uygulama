@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react'
+import { api } from '../../services/api'
 import type { JobPostingView, SelectionVerdict } from '../../types'
 import { IconExternal } from '../icons'
-import { ACTION_LABELS, Badge, ScoreBar, ScorePill } from '../ui'
+import { ACTION_LABELS, Badge, ScoreBar, ScorePill, Spinner } from '../ui'
 
 export const SELECTION_LABELS: Record<SelectionVerdict, string> = {
   selected: 'AI önerisi: uygun',
@@ -33,9 +35,28 @@ export function ProgressBadge({ job }: { job: JobPostingView }) {
   return null
 }
 
+/**
+ * Bazı kaynaklar ilan metnini HTML olarak verir (<p>, <li>, &amp; …). Etiketler paragraf ve
+ * madde işaretlerine çevrilir; metin yalnızca düz yazı olarak gösterilir (HTML çalıştırılmaz).
+ */
+export function htmlToText(raw: string): string {
+  if (!/<\/?[a-z][^>]*>|&[a-z#0-9]+;/i.test(raw)) return raw
+  const marked = raw
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\s*li[^>]*>/gi, '\n• ')
+    .replace(/<\/?\s*(p|div|ul|ol|h[1-6]|section|article|table|tr)(\s[^>]*)?>/gi, '\n\n')
+  // DOMParser ile çözülen belge etkisizdir: betik çalışmaz, resim yüklenmez; yalnızca metni alınır.
+  const doc = new DOMParser().parseFromString(`<body>${marked}</body>`, 'text/html')
+  return (doc.body.textContent ?? '')
+    .replace(/[ \t ]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
 /** İlan metni: paragraflar korunur, satır uzunluğu okunabilir genişlikte tutulur. */
 function Description({ text }: { text: string }) {
-  const paragraphs = text
+  const paragraphs = htmlToText(text)
     .split(/\n{2,}/)
     .map((part) => part.trim())
     .filter(Boolean)
@@ -50,9 +71,53 @@ function Description({ text }: { text: string }) {
 }
 
 /** Bir ilanın tamamı: başlık, uyum özeti, yetkinlikler ve ilan metni. */
+/** Metin Türkçe mi? (Türkçeye özgü harfler ve sık sözcüklerle kaba tahmin.) */
+export function looksTurkish(text: string): boolean {
+  const sample = text.slice(0, 1500).toLowerCase()
+  if (!sample.trim()) return true
+  const letters = sample.replace(/[^a-zçğıöşü]/g, '').length || 1
+  const special = (sample.match(/[çğış]/g) || []).length
+  const words = (sample.match(/(?:^|\s)(ve|bir|için|ile|olarak|deneyim|aranıyor|sahip|olan)(?=[\s,.;:]|$)/g) || []).length
+  return special / letters > 0.012 || words >= 3
+}
+
+/** İlan metnini Türkçeye çevirme düğmesi ve durumu (çeviri sunucuda saklanır). */
+function useTranslation(job: JobPostingView) {
+  const [translated, setTranslated] = useState<{ title: string; description: string } | null>(
+    job.description_tr ? { title: job.title_tr || job.title, description: job.description_tr } : null,
+  )
+  const [showTr, setShowTr] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setTranslated(job.description_tr ? { title: job.title_tr || job.title, description: job.description_tr } : null)
+    setShowTr(false)
+    setError(null)
+  }, [job.id, job.description_tr, job.title_tr, job.title])
+  const toggle = async () => {
+    if (showTr) return setShowTr(false)
+    if (translated) return setShowTr(true)
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await api.translateJob(job.id)
+      setTranslated({ title: result.title, description: result.description })
+      setShowTr(true)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Çeviri yapılamadı.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return { translated, showTr, busy, error, toggle }
+}
+
 export function JobReader({ job }: { job: JobPostingView }) {
   const analysis = job.analysis
   const applyUrl = applyUrlOf(job)
+  const foreign = !looksTurkish(`${job.title} ${job.description || ''}`)
+  const tr = useTranslation(job)
+  const title = tr.showTr && tr.translated ? tr.translated.title : job.title
   return (
     <article className="reader" aria-labelledby="reader-title">
       <header className="reader-head">
@@ -61,7 +126,7 @@ export function JobReader({ job }: { job: JobPostingView }) {
           {formatDate(job.created_at) && <span>· {formatDate(job.created_at)}</span>}
         </div>
         <h2 id="reader-title" className="reader-title">
-          {job.title || 'Başlıksız ilan'}
+          {title || 'Başlıksız ilan'}
         </h2>
         <div className="reader-meta">
           <strong>{job.company || 'Şirket belirtilmemiş'}</strong>
@@ -135,8 +200,38 @@ export function JobReader({ job }: { job: JobPostingView }) {
       </section>
 
       <section>
-        <h3 className="reader-section">İlan metni</h3>
-        <Description text={job.description || ''} />
+        <div className="spread reader-section-head">
+          <h3 className="reader-section">{tr.showTr ? 'İlan metni (Türkçe çeviri)' : 'İlan metni'}</h3>
+          {(foreign || tr.translated) && (
+            <button
+              className="btn btn-sm translate-btn"
+              type="button"
+              disabled={tr.busy}
+              onClick={() => void tr.toggle()}
+              title={tr.translated ? undefined : 'Bilgisayarınızdaki dil modeliyle çevrilir; 20-60 sn sürebilir'}
+            >
+              {tr.busy ? (
+                <>
+                  <Spinner /> Çevriliyor…
+                </>
+              ) : tr.showTr ? (
+                'Orijinali göster'
+              ) : (
+                'Türkçeye çevir'
+              )}
+            </button>
+          )}
+        </div>
+        {tr.error && <div className="alert alert-error">{tr.error}</div>}
+        {tr.showTr && tr.translated ? (
+          <div className="reader-text translated">
+            {tr.translated.description.split(/\n{2,}/).map((para, index) => (
+              <p key={index}>{para}</p>
+            ))}
+          </div>
+        ) : (
+          <Description text={job.description || ''} />
+        )}
       </section>
     </article>
   )

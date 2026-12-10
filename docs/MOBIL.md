@@ -1,4 +1,4 @@
-# Kariyerizi mobil (Flutter)
+# Kariyerizin mobil (Flutter)
 
 Web sitesiyle aynı FastAPI sunucusunu kullanan Android / iOS uygulaması. Web arayüzüne dokunmaz.
 

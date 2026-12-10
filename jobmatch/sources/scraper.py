@@ -26,6 +26,8 @@ from urllib.robotparser import RobotFileParser
 
 import httpx
 
+from jobmatch.core.expiry import deadline_from_text, is_expired
+
 from jobmatch.core.config import Settings, get_settings
 from jobmatch.sources.api_sources import get_api_source
 from jobmatch.sources.html_sources import get_adapter, known_source_keys, parse_html
@@ -367,6 +369,15 @@ class ScraperService:
                             proxy, code, attempt, duration,
                         )
                         return None
+                    # Doğrudan API çağrısında 429 (istek sınırı/kota) aynı istekte yeniden
+                    # denenmez; çağıran taraf kaynağı bir süre dinlendirir.
+                    if direct and code == 429:
+                        entry(
+                            "warning",
+                            "HTTP 429: kaynağın istek sınırı aşıldı; bir süre yeniden denenmeyecek.",
+                            proxy, code, attempt, duration,
+                        )
+                        return None
                     entry(
                         "warning",
                         f"Engelleme yanıtı (HTTP {code})"
@@ -431,7 +442,7 @@ class ScraperService:
             )
             parser.parse(text.splitlines() if text else [])
             self._robots_cache[origin] = parser
-        agent = (self.settings.scraper_user_agent or "JobMatchBot").split("/")[0].split()[0]
+        agent = (self.settings.scraper_user_agent or "KariyerizinBot").split("/")[0].split()[0]
         try:
             return parser.can_fetch(agent, url)
         except Exception:  # pragma: no cover - bozuk robots.txt çekimi durdurmasın
@@ -640,6 +651,19 @@ class ScraperService:
             display_url=request.get("display_url", ""),
             secrets=request.get("secrets", ()),
         )
+        # İstek sınırı aşıldıysa (HTTP 429) dinlenme süresi dolana dek ağa çıkılmaz.
+        limit_key = f"api-limit:{api.key}"
+        cooldown = float(getattr(api, "rate_limit_cooldown_seconds", 3600))
+        limited_at = self.source_state().get(limit_key)
+        if self.settings.scraper_enforce_intervals and limited_at is not None and now - limited_at < cooldown:
+            wait = max(1, int((cooldown - (now - limited_at)) / 60))
+            self._note(
+                f"{api.display_name}: istek sınırı doldu; ~{wait} dk sonra yeniden denenecek "
+                "(kayıtlı ilanlar veritabanında).",
+                api.key,
+            )
+            return [], ""
+
         # 2) Önce doğrudan (halka açık JSON API'ler genelde proxy gerektirmez).
         text = self.fetch(request["url"], direct=bool(self.pool.allow_direct), **fetch_args)
 
@@ -647,7 +671,10 @@ class ScraperService:
         #    401 (geçersiz anahtar) ve 404 proxy ile düzelmez; denenmez.
         if text is None and self.pool.allow_direct and self.settings.scraper_proxy_fallback:
             status = self._last_status
-            if status not in {401, 404}:
+            # 401 (geçersiz anahtar) ve 404 proxy ile düzelmez. Anahtarlı kaynakta 429 kota
+            # anahtara bağlıdır; proxy ile de aşılmaz, denenmez.
+            no_fallback = {401, 404} | ({429} if api.requires_key else set())
+            if status not in no_fallback:
                 if self._has_real_proxy():
                     self._note(
                         f"{api.display_name}: doğrudan bağlantı başarısız"
@@ -664,6 +691,14 @@ class ScraperService:
                         api.key,
                     )
         if text is None:
+            if self._last_status == 429:
+                self._remember_fetch(limit_key)
+                hours = cooldown / 3600
+                span = f"{hours:g} saat" if hours >= 1 else f"{int(cooldown // 60)} dk"
+                return [], (
+                    f"{api.display_name}: istek sınırı/günlük kota doldu (HTTP 429); "
+                    f"{span} boyunca yeniden denenmeyecek."
+                )
             return [], f"{api.display_name}: yanıt alınamadı."
         try:
             payload = json.loads(text)
@@ -780,6 +815,7 @@ class ScraperService:
         seen_external: set[tuple[str, str]] = set()
         use_db = persist and self.storage is not None
         updated_ids: List[str] = []
+        expired_skipped = 0
         self._notes = []
         self.last_updated_job_ids = []
 
@@ -805,6 +841,12 @@ class ScraperService:
                 for raw in raw_jobs:
                     if taken >= share or len(collected) >= limit:
                         break
+                    # Son başvuru tarihi geçmiş ilan hiç alınmaz.
+                    if not raw.get("expires_at"):
+                        raw = {**raw, "expires_at": deadline_from_text(raw.get("description", ""))}
+                    if is_expired(raw.get("expires_at", "")):
+                        expired_skipped += 1
+                        continue
                     external_id = raw.get("external_id", "")
                     external_key = (source, external_id)
                     list_hash = raw.get("content_hash") or sha256_hex(
@@ -859,6 +901,8 @@ class ScraperService:
                 self.storage.insert_job(job)
                 run.inserted += 1
 
+        if expired_skipped:
+            self._note(f"Süresi geçmiş {expired_skipped} ilan alınmadı.")
         run.fetched = len(collected) + run.duplicates + run.updated
         run.notes = list(self._notes)
         self.last_updated_job_ids = updated_ids
@@ -895,6 +939,7 @@ class ScraperService:
             content_hash=content_hash,
             status="new",
             query=query,
+            expires_at=raw.get("expires_at", "") or deadline_from_text(raw.get("description", "")),
         )
 
     # ------------------------------------------------------------------ #

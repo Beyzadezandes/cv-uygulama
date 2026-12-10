@@ -50,6 +50,7 @@ class AutoCollector:
         self._lock = threading.RLock()
         #: Elle tetiklenen ve zamanlanmış turların üst üste binmesini engeller.
         self._run_lock = threading.RLock()
+        self._busy = False
         #: Etkinleştirmeden sonra ilk turun başlama gecikmesi (saniye).
         self.initial_delay_seconds: float = 5.0
         self._next_run_at: str = ""
@@ -197,10 +198,32 @@ class AutoCollector:
                 unique.append(item)
         return unique[:6] or [""]
 
+    @property
+    def busy(self) -> bool:
+        """Şu anda bir toplama turu çalışıyor mu?"""
+        return self._busy
+
+    #: Günlük temizliğin en son hangi gün yapıldığı (İstanbul günü başlangıcı, UTC ISO).
+    DAILY_RESET_KEY = "daily_job_reset"
+
+    @staticmethod
+    def _day_start_utc(now: Optional[datetime] = None) -> str:
+        """İstanbul saatine göre bugünün 00:00'ı (UTC ISO; ilanların created_at biçimiyle karşılaştırılır)."""
+        from jobmatch.automation.digest import resolve_timezone
+
+        zone = resolve_timezone("Europe/Istanbul")
+        local = (now or datetime.now(timezone.utc)).astimezone(zone)
+        start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+        return start.astimezone(timezone.utc).replace(microsecond=0).isoformat()
+
     def run_once(self, trigger: str = "auto") -> ScrapeRunView:
         """Tek bir toplama+analiz+seçim döngüsü çalıştırır (aynı anda yalnızca bir tane)."""
         with self._run_lock:
-            return self._run_once_locked(trigger)
+            self._busy = True
+            try:
+                return self._run_once_locked(trigger)
+            finally:
+                self._busy = False
 
     def _run_once_locked(self, trigger: str) -> ScrapeRunView:
         config = self.config()
@@ -218,6 +241,29 @@ class AutoCollector:
         new_jobs: List[JobPosting] = []
         updated_ids: List[str] = []
 
+        # Günlük düzen: yeni günde eski (seçilmemiş) ilanları temizle; aynı gün içinde
+        # ilanların tamamı incelenmeden otomatik çekim yapma. Elle çekim bu kuralı atlar.
+        hold_fetch = False
+        if self.settings.daily_job_cycle:
+            day_start = self._day_start_utc()
+            if self.storage.get_setting(self.DAILY_RESET_KEY).get("day") != day_start:
+                try:
+                    purged = self.storage.purge_unkept_jobs(day_start)
+                except Exception as exc:  # pragma: no cover
+                    self._last_error = str(exc)
+                    purged = 0
+                self.storage.set_setting(self.DAILY_RESET_KEY, {"day": day_start})
+                if purged:
+                    run.notes.append(f"Yeni gün: seçilmemiş {purged} eski ilan temizlendi.")
+            elif trigger == "auto":
+                waiting = self.storage.undecided_jobs_since(day_start)
+                if waiting > 0 and self.storage.count_jobs_since(day_start) > 0:
+                    hold_fetch = True
+                    run.notes.append(
+                        f"Bugün çekilen {waiting} ilan henüz incelenmedi; yeni ilanlar hepsi incelenince "
+                        "veya gece 00:00'dan sonra çekilecek (İlan seç › Yeni ilan çek ile hemen çekebilirsiniz)."
+                    )
+
         # Canlı çekim için iki anahtarın da açık olması gerekir: ortam anahtarı
         # (SCRAPER_LIVE_ENABLED) ana anahtardır, paneldeki ayar yalnızca ek kapıdır.
         live_enabled = bool(config.live) and bool(self.settings.scraper_live_enabled)
@@ -228,6 +274,8 @@ class AutoCollector:
                 "Canlı çekim isteği alındı ancak SCRAPER_LIVE_ENABLED=false; "
                 "yalnızca kayıtlı ilanlar işlendi."
             )
+        elif live_enabled and hold_fetch:
+            pass
         elif live_enabled:
             queries = self._queries(config)
             run.query = ", ".join(q for q in queries if q) or config.query
@@ -341,8 +389,17 @@ class AutoCollector:
             job = self.storage.get_job(job_id)
             if job is not None:
                 merged.setdefault(job.id, job)
-        for job in self.storage.list_jobs(statuses=["new"], limit=limit):
-            merged.setdefault(job.id, job)
+        # Kayıtlı ilanlardan yalnızca bu kullanıcı için henüz analiz/seçim yapılmamış olanlar.
+        # (Önceden "new" durumundaki tüm ilanlar her turda yeniden dil modeline seçtiriliyordu;
+        # tur dakikalarca sürüyor, "Yeni ilan çek" de onu bekliyordu.)
+        stored = [job for job in self.storage.list_jobs(statuses=["new"], limit=limit) if job.id not in merged]
+        if stored:
+            decided = {s.job_id for s in self.storage.list_selections(job_ids=[job.id for job in stored], limit=len(stored))}
+            for job in stored:
+                analysis = self.storage.latest_analysis(job.id)
+                if job.id in decided and analysis is not None and not self._analysis_stale(analysis, job):
+                    continue
+                merged.setdefault(job.id, job)
         return list(merged.values())[:limit]
 
     @staticmethod
@@ -365,6 +422,7 @@ class AutoCollector:
             existing = self.storage.latest_analysis(job.id)
             # İlan içeriği analizden sonra değiştiyse (içerik özeti farklıysa) yeniden analiz edilir.
             if existing is not None and not self._analysis_stale(existing, job):
+                self.storage.set_job_status_if(job.id, "analyzed", ["new"])
                 continue
             try:
                 analysis = analyze_job(cv, job, provider=provider)
@@ -417,6 +475,8 @@ class AutoCollector:
                 selected_count += 1
                 # Daha önce "skipped" işaretlenen ilan yeniden uygun bulunduysa akışa alınır.
                 self.storage.set_job_status_if(selection.job_id, "analyzed", ["skipped"])
+            elif selection.verdict == "review":
+                self.storage.set_job_status_if(selection.job_id, "analyzed", ["new"])
             elif selection.verdict == "rejected":
                 # Kullanıcının ilerlettiği (tailored/approved/submitted) ilanlara dokunma.
                 self.storage.set_job_status_if(selection.job_id, "skipped", ["new", "analyzed"])

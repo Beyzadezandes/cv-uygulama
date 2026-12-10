@@ -26,6 +26,9 @@ class HomeScreen extends StatefulWidget {
 class HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
   DateTime? _lastBack;
+  /// Ziyaret edilen bölümler: Geri tuşu ve üstteki ← bir önceki bölüme döner.
+  final List<int> _history = [];
+  static const _titles = ['Genel Bakış', 'İlanlar', 'CV’lerim', 'Hesap'];
   final viewed = <String>{};
   final jobsKey = GlobalKey<JobsScreenState>();
   final cvsKey = GlobalKey<CvsScreenState>();
@@ -42,6 +45,16 @@ class HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     refresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _firstLoginNotice());
+  }
+
+  /// Uygulamaya ilk kez giren kullanıcıya ilanların nasıl saklandığını anlatır (cihaz ve hesap başına bir kez).
+  Future<void> _firstLoginNotice() async {
+    final api = widget.api;
+    final userId = widget.user.id;
+    if (await api.noticeSeen(userId) || !mounted) return;
+    await showJobsNotice(context);
+    await api.markNoticeSeen(userId);
   }
 
   Future<void> refresh() async {
@@ -74,7 +87,22 @@ class HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void goTo(int tab) => setState(() => _tab = tab);
+  void goTo(int tab) {
+    if (tab == _tab) return;
+    setState(() {
+      _history.remove(tab);
+      _history.add(_tab);
+      _tab = tab;
+    });
+  }
+
+  bool get canGoBack => _history.isNotEmpty;
+
+  void goBack() {
+    if (_history.isEmpty) return;
+    HapticFeedback.selectionClick();
+    setState(() => _tab = _history.removeLast());
+  }
 
   void markViewed(String id) => setState(() => viewed.add(id));
 
@@ -90,6 +118,10 @@ class HomeScreenState extends State<HomeScreen> {
   }
 
   void _onBack() {
+    if (_history.isNotEmpty) {
+      goBack();
+      return;
+    }
     if (_tab != 0) {
       setState(() => _tab = 0);
       return;
@@ -127,11 +159,19 @@ class HomeScreenState extends State<HomeScreen> {
         appBar: AppBar(
           backgroundColor: Palette.pearl.withValues(alpha: 0.9),
           scrolledUnderElevation: 0,
-          titleSpacing: 12,
+          titleSpacing: canGoBack ? 0 : 12,
+          automaticallyImplyLeading: false,
+          leading: canGoBack
+              ? IconButton(
+                  tooltip: 'Geri: ${_titles[_history.last]}',
+                  icon: const Icon(Icons.arrow_back),
+                  onPressed: goBack,
+                )
+              : null,
           title: Row(children: [
             const Hero(tag: 'k-logo', child: KLogo(size: 34, alive: true)),
             const SizedBox(width: 8),
-            Text('Kariyerizi', style: Theme.of(context).textTheme.titleLarge),
+            Text('Kariyerizin', style: Theme.of(context).textTheme.titleLarge),
           ]),
           actions: [
             IconButton(
@@ -376,6 +416,12 @@ class AccountPage extends StatelessWidget {
                 onTap: home.widget.onReplayIntro,
               ),
               ListTile(
+                leading: const Icon(Icons.info_outline),
+                title: const Text('İlanlar nasıl saklanır?'),
+                subtitle: const Text('Kaydetme, geçme ve günlük yenileme kuralları'),
+                onTap: () => showJobsNotice(context),
+              ),
+              ListTile(
                 leading: const Icon(Icons.dns_outlined),
                 title: const Text('Sunucu adresi'),
                 subtitle: Text(home.widget.api.server),
@@ -439,6 +485,41 @@ Future<void> showNotifications(BuildContext context, Api api) async {
                 ]),
         );
       },
+    ),
+  );
+}
+
+
+/// İlanların saklanma kuralları: ilk girişte ve Hesap sayfasından yeniden açılabilir.
+Future<void> showJobsNotice(BuildContext context) {
+  Widget line(IconData icon, Color color, String text) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(icon, size: 22, color: color),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: const TextStyle(height: 1.35))),
+        ]),
+      );
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => AlertDialog(
+      icon: const Icon(Icons.info_outline, color: Palette.aqua, size: 32),
+      title: const Text('İlanlar nasıl saklanır?'),
+      content: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          line(Icons.autorenew, Palette.aqua, 'İlanlar her gün yenilenir.'),
+          line(Icons.bookmark_add_outlined, const Color(0xFF2E9E6E),
+              'Beğendiğiniz ilanları “Seç” ile kaydedin; kaydettikleriniz Seçtiklerim’de kalır.'),
+          line(Icons.undo, Palette.lavender, '“Geç” dediğiniz ilanları aynı gün içinde yeniden görebilirsiniz.'),
+          line(Icons.delete_outline, const Color(0xFFC8664E),
+              'Kaydetmediğiniz ilanlar gün sonunda silinir; göz atıp kaydetmediğiniz ilanlara sonradan erişemezsiniz.'),
+          const SizedBox(height: 4),
+          const Text('Beğendiğiniz ilanları kaydetmeyi unutmayın :)',
+              textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700)),
+        ]),
+      ),
+      actions: [FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Anladım'))],
     ),
   );
 }

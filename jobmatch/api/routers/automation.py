@@ -12,6 +12,7 @@ from jobmatch.api.auth_deps import require_admin
 ADMIN_ONLY = [Depends(require_admin)]
 from jobmatch.integrations.crowdai import CrowdAINotConfigured
 from jobmatch.core.models import (
+    OkResponse,
     AutoCollectConfig,
     AutoCollectStatus,
     JobSelection,
@@ -162,3 +163,47 @@ def run_auto_collect(collector=Depends(get_collector)) -> ScrapeRunView:
 )
 def list_auto_collect_runs(limit: int = 50, collector=Depends(get_collector)) -> List[ScrapeRunView]:
     return collector.storage.list_scrape_runs(limit=limit)
+
+
+#: "Yeni ilan çek" düğmesi için asgari bekleme (kaynaklara saygı; aynı anda tek çekim zaten kilitli).
+MANUAL_FETCH_COOLDOWN_SECONDS = 120
+_last_manual_fetch = {"at": 0.0}
+
+
+@router.post(
+    "/jobs/fetch-now",
+    response_model=OkResponse,
+    summary="Yeni ilan çekimini hemen başlatır (İlan seç › Yeni ilan çek); günlük bekleme kuralını atlar",
+)
+def fetch_jobs_now(collector=Depends(get_collector)) -> OkResponse:
+    """Çekim arka planda çalışır (analiz dil modeliyle dakikalar sürebilir); istek hemen döner.
+    Yeni ilanlar geldikçe liste kendiliğinden yenilenir."""
+    import threading
+    import time
+
+    if collector.busy:
+        return OkResponse(message="Zaten bir ilan çekimi sürüyor; yeni ilanlar birkaç dakika içinde listeye düşecek.")
+    now = time.time()
+    wait = MANUAL_FETCH_COOLDOWN_SECONDS - (now - _last_manual_fetch["at"])
+    if wait > 0:
+        raise HTTPException(
+            status_code=429, detail=f"Az önce ilan çekildi; {int(wait) + 1} sn sonra yeniden deneyin."
+        )
+    _last_manual_fetch["at"] = now
+
+    def _run() -> None:
+        try:
+            run = collector.run_once(trigger="manual")
+        except Exception as exc:  # pragma: no cover - arka plan işi
+            collector.storage.add_notification("error", "collector", "Elle ilan çekimi başarısız", str(exc))
+            return
+        if run.inserted:
+            collector.storage.add_notification(
+                "info", "collector", "Yeni ilanlar geldi", f"{run.inserted} yeni ilan eklendi."
+            )
+
+    threading.Thread(target=_run, name="fetch-now", daemon=True).start()
+    return OkResponse(
+        message="İlan çekimi başladı. Kaynaklar taranıyor ve ilanlar CV'nize göre puanlanıyor; "
+        "yeni ilanlar birkaç dakika içinde listeye düşecek."
+    )

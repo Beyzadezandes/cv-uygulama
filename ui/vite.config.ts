@@ -35,6 +35,8 @@ export default defineConfig({
     // Yalnızca bu bilgisayardan erişilebilir (CV ve ayarlar yerel ağa açılmaz).
     host: '127.0.0.1',
     port: 5173,
+    // Port doluysa başka porta kaymaz: API yalnızca 5173'ten gelen isteklere izin verir.
+    strictPort: true,
     proxy: Object.fromEntries(
       API_PATHS.map((path) => [path, { target: 'http://127.0.0.1:8000', changeOrigin: true, xfwd: true }]),
     ),

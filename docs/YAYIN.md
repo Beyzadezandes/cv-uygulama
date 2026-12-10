@@ -1,4 +1,4 @@
-# Kariyerizi'yi yayına alma (Render / Railway)
+# Kariyerizin'yi yayına alma (Render / Railway)
 
 Uygulama tek bir Docker imajı olarak çalışır. `Dockerfile` önce React arayüzünü derler, sonra
 FastAPI ile birlikte sunar. Veriler (SQLite, PDF'ler, outbox, yedekler, şifreleme anahtarı)
@@ -16,7 +16,7 @@ başlatmada veriler silinir.
 | `APP_SECRET_KEY` | Uzun, rastgele bir metin. IMAP parolalarını şifreler; **değiştirmeyin** |
 | `PUBLIC_URL` | Özel alan adı kullanıyorsanız `https://alanadiniz.com`. Boşsa platformun verdiği adres otomatik kullanılır |
 | `ALLOW_REGISTRATION` | `true` (herkes kaydolabilir) veya `false` |
-| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Dil modeli (README › Dil modeli) |
+| `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Dil modeli (docs/KILAVUZ.md › Dil modeli) |
 | `EMAIL_MODE=smtp`, `SMTP_*` | Günlük ilan özeti e-postası (isteğe bağlı) |
 | `GOOGLE_CLIENT_ID/SECRET`, `LINKEDIN_CLIENT_ID/SECRET` | Google / LinkedIn ile giriş (isteğe bağlı). Sağlayıcıya `https://<adres>/auth/oauth/google/callback` (veya `/linkedin/callback`) geri dönüş adresini ekleyin |
 

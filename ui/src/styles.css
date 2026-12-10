@@ -1,4 +1,4 @@
-/* Tasarım sistemi: Kariyerizi kurumsal paleti.
+/* Tasarım sistemi: Kariyerizin kurumsal paleti.
  *   İnci Kumu #faf8f4 (zemin, %60) · Derin Slate #1A2130 (metin/yapı, %20)
  *   Aqua Splash #62B5B8 (ana renk, %12) · Dijital Lavanta #8591C8 (%5) · Sıcak Şeftali #E59379 (%3)
  * Açık tema varsayılandır; koyu tema Derin Slate zemin üzerine aynı vurguları kullanır. */
@@ -93,8 +93,7 @@ body,
 }
 
 body {
-  background: var(--bg-glow), var(--bg);
-  background-attachment: fixed;
+  background: var(--bg);
   color: var(--text);
   font-family: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial,
     sans-serif;
@@ -1754,7 +1753,7 @@ textarea {
   }
 }
 /* =====================================================================
- * Kariyerizi paleti — oranlar: %60 İnci Kumu (zemin), %20 Derin Slate
+ * Kariyerizin paleti — oranlar: %60 İnci Kumu (zemin), %20 Derin Slate
  * (kenar çubuğu + metin), %12 Aqua Splash (ana eylemler), %5 Dijital Lavanta
  * (ikincil bilgi), %3 Sıcak Şeftali (vurgu / uyarı / yönetici alanı).
  * Dolgularda paletin tam renkleri kullanılır; bu dolguların üzerindeki yazı
@@ -2936,16 +2935,25 @@ details.more summary {
   --glass-strong: rgba(26, 33, 48, 0.72);
 }
 body {
+  background: var(--bg);
+}
+/* Sabit arka plan ayrı katmanda: background-attachment: fixed kaydırmada her karede
+   tüm ekranı yeniden boyatıyordu; sabit katman GPU'da yalnızca birleştirilir. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
   background: linear-gradient(var(--grid-line) 1px, transparent 1px) 0 0 / 32px 32px,
     linear-gradient(90deg, var(--grid-line) 1px, transparent 1px) 0 0 / 32px 32px, var(--bg-glow), var(--bg);
-  background-attachment: fixed;
 }
 
 /* ---- Cam başlık (koyu şeridin yerine) */
 .topnav {
   background: var(--glass);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   color: #1a2130;
   border-bottom: 1px solid rgba(26, 33, 48, 0.08);
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.6) inset, 0 10px 30px rgba(26, 33, 48, 0.05);
@@ -3002,7 +3010,7 @@ body {
   flex: none;
 }
 
-/* ---- Kelime işareti: "Kariyerİzi" — İ'nin noktası Aqua Splash elmas */
+/* ---- Kelime işareti: "Kariyerİzin" — İ'nin noktası Aqua Splash elmas */
 .wordmark {
   font-weight: 800;
   letter-spacing: -0.02em;
@@ -3366,8 +3374,8 @@ body {
   padding: 22px 26px 20px;
   border-radius: 24px;
   background: rgba(255, 255, 255, 0.7);
-  -webkit-backdrop-filter: blur(22px) saturate(1.3);
-  backdrop-filter: blur(22px) saturate(1.3);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.85);
   box-shadow: 0 0 0 1px rgba(26, 33, 48, 0.06), 0 30px 80px rgba(26, 33, 48, 0.16);
   animation: wiz-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -3804,8 +3812,8 @@ body {
 .auth-landing .auth-card {
   max-width: 440px;
   background: rgba(250, 248, 244, 0.88);
-  -webkit-backdrop-filter: blur(18px) saturate(1.2);
-  backdrop-filter: blur(18px) saturate(1.2);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   border-color: rgba(255, 255, 255, 0.5);
   box-shadow: 0 0 0 1px rgba(98, 181, 184, 0.25), 0 40px 120px rgba(0, 0, 0, 0.45), 0 0 80px rgba(98, 181, 184, 0.15);
   animation: auth-card-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -3884,9 +3892,7 @@ body {
   z-index: 250;
   display: flex;
   justify-content: flex-end;
-  background: rgba(26, 33, 48, 0.42);
-  -webkit-backdrop-filter: blur(6px) saturate(0.8);
-  backdrop-filter: blur(6px) saturate(0.8);
+  background: rgba(26, 33, 48, 0.5);
   animation: peek-fade 0.28s ease-out both;
 }
 .peek-panel {
@@ -4001,8 +4007,8 @@ body {
   top: calc(var(--topnav-h, 64px) + 8px);
   z-index: 40;
   background: color-mix(in srgb, var(--surface) 82%, transparent);
-  -webkit-backdrop-filter: blur(16px) saturate(1.3);
-  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
   padding: 10px 14px 10px;
   gap: 8px;
   animation: steps-in 0.5s cubic-bezier(0.2, 0.85, 0.2, 1) both;
@@ -4213,14 +4219,32 @@ body {
   z-index: -1;
   pointer-events: none;
   background:
-    radial-gradient(38vmax 38vmax at var(--mx, 50%) var(--my, 20%), rgba(98, 181, 184, 0.13), transparent 70%),
     radial-gradient(32vmax 32vmax at 85% 90%, rgba(133, 145, 200, 0.1), transparent 70%),
     radial-gradient(26vmax 26vmax at 10% 80%, rgba(229, 147, 121, 0.07), transparent 70%);
-  animation: ambient-breathe 14s ease-in-out infinite alternate;
+}
+/* Fareyi izleyen ışık: yalnızca transform ile kayar (yeniden boyama yok). */
+.ambient-glow {
+  position: fixed;
+  left: -38vmax;
+  top: -38vmax;
+  width: 76vmax;
+  height: 76vmax;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(closest-side, rgba(98, 181, 184, 0.13), transparent 100%);
+  transform: translate3d(50vw, 20vh, 0);
+  will-change: transform;
+}
+[data-theme='dark'] .ambient-glow {
+  background: radial-gradient(closest-side, rgba(98, 181, 184, 0.16), transparent 100%);
+}
+@media (prefers-reduced-motion: reduce), (pointer: coarse) {
+  .ambient-glow {
+    display: none;
+  }
 }
 [data-theme='dark'] .app-top::before {
   background:
-    radial-gradient(38vmax 38vmax at var(--mx, 50%) var(--my, 20%), rgba(98, 181, 184, 0.16), transparent 70%),
     radial-gradient(32vmax 32vmax at 85% 90%, rgba(133, 145, 200, 0.12), transparent 70%);
 }
 @keyframes ambient-breathe {
@@ -4359,7 +4383,6 @@ body {
   background:
     radial-gradient(ellipse at 50% 50%, rgba(250, 248, 244, 0) 30%, rgba(250, 248, 244, 0.55) 75%),
     rgba(26, 33, 48, 0.1);
-  backdrop-filter: blur(1.5px);
   z-index: 0;
 }
 .scroll-focus-hint {
@@ -4441,4 +4464,876 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .new-jobs-count { animation: none; }
   .feed-item.is-link:hover { transform: none; }
+}
+
+/* ------------------------------------------------------------------ Saydam cam K: ışık yansıması */
+.crystal-k-sweep {
+  transform-box: view-box;
+  animation: crystal-sweep 7s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  animation-delay: 1.2s;
+}
+@keyframes crystal-sweep {
+  0% {
+    transform: translateX(0);
+  }
+  32%,
+  100% {
+    transform: translateX(185%);
+  }
+}
+.crystal-k {
+  filter: drop-shadow(0 10px 18px rgba(62, 143, 147, 0.18));
+}
+@media (prefers-reduced-motion: reduce) {
+  .crystal-k-sweep {
+    animation: none;
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ Işığın arkasındaki mikro yıldızlar */
+.star-field {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  animation: star-field-in 1.6s ease-out both;
+}
+@keyframes star-field-in {
+  from {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .star-field {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ İlan seç: odak modu */
+.review .page-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.focus-toggle.on {
+  background: #1a2130;
+  border-color: #1a2130;
+  color: #faf8f4;
+}
+/* Odak modunda yalnızca ilanlar kalır: adım çubuğu ve açıklamalar gizlenir, üst menü soluklaşır. */
+body.review-focus .steps,
+body.review-focus .review .page-desc,
+body.review-focus .review .page-kicker {
+  display: none;
+}
+body.review-focus .topnav {
+  opacity: 0.55;
+  transition: opacity 0.3s ease;
+}
+body.review-focus .topnav:hover,
+body.review-focus .topnav:focus-within {
+  opacity: 1;
+}
+body.review-focus .review .page-title {
+  font-size: 1.35rem;
+}
+body.review-focus .review-layout {
+  grid-template-columns: 270px minmax(0, 1fr);
+  gap: 20px;
+}
+body.review-focus .review-list {
+  top: 78px;
+  max-height: calc(100vh - 100px);
+}
+/* İlan penceresi ve Geç / Seç çubuğu büyür. */
+body.review-focus .review-reader {
+  padding: 40px 48px;
+  font-size: 1.06rem;
+  min-height: calc(100vh - 290px);
+  box-shadow:
+    0 24px 60px rgba(26, 33, 48, 0.14),
+    0 0 0 1px rgba(98, 181, 184, 0.25);
+}
+body.review-focus .review-reader .reader {
+  max-width: 82ch;
+}
+body.review-focus .review-actions {
+  padding: 14px 18px;
+  border-radius: 18px;
+  gap: 14px;
+}
+body.review-focus .decision {
+  min-width: 180px;
+  min-height: 56px;
+  font-size: 1.08rem;
+  border-radius: 14px;
+}
+body.review-focus .decision .btn-icon {
+  width: 20px;
+  height: 20px;
+}
+.review-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  animation: review-stage-in 0.45s cubic-bezier(0.2, 0.85, 0.2, 1) both;
+}
+body.review-focus .review-stage {
+  animation-name: review-stage-grow;
+}
+@keyframes review-stage-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes review-stage-grow {
+  from {
+    opacity: 0.2;
+    transform: scale(0.94);
+  }
+}
+.review-reader {
+  transition:
+    transform 0.55s cubic-bezier(0.2, 0.85, 0.2, 1),
+    opacity 0.4s ease,
+    border-color 0.4s ease,
+    min-height 0.4s ease,
+    padding 0.4s ease;
+  transform-origin: 50% 0;
+}
+
+/* ------------------------------------------------------------------ Düşük uyum: ilan küçülür, uyarı çıkar */
+.review-stage.is-low .review-reader {
+  transform: scale(0.9);
+  opacity: 0.82;
+  border-color: rgba(229, 147, 121, 0.7);
+  animation: review-shrink 0.6s cubic-bezier(0.2, 0.85, 0.2, 1) both;
+}
+body.review-focus .review-stage.is-low .review-reader {
+  min-height: auto;
+}
+@keyframes review-shrink {
+  from {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+.low-chance {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: linear-gradient(135deg, rgba(229, 147, 121, 0.18), rgba(229, 147, 121, 0.08));
+  border: 1px solid rgba(229, 147, 121, 0.55);
+  color: #7a3b2a;
+  animation: low-chance-in 0.5s cubic-bezier(0.2, 0.85, 0.2, 1) both;
+}
+.low-chance strong {
+  display: block;
+  font-size: 1rem;
+}
+.low-chance span:not(.low-chance-icon) {
+  font-size: 0.88rem;
+  opacity: 0.9;
+}
+.low-chance-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #e59379;
+  color: #fff;
+  font-weight: 800;
+  animation: low-chance-pulse 1.8s ease-in-out 2;
+}
+[data-theme='dark'] .low-chance {
+  color: #f6c9b9;
+}
+@keyframes low-chance-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+}
+@keyframes low-chance-pulse {
+  50% {
+    box-shadow: 0 0 0 8px rgba(229, 147, 121, 0);
+  }
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(229, 147, 121, 0.5);
+  }
+}
+.review-item.low:not(.active) {
+  transform: scale(0.96);
+  transform-origin: left center;
+}
+.review-item.low .review-item-score {
+  color: #c8664e;
+  background: rgba(229, 147, 121, 0.14);
+}
+@media (max-width: 900px) {
+  body.review-focus .review-layout {
+    grid-template-columns: 1fr;
+  }
+  body.review-focus .review-reader {
+    padding: 22px 20px;
+    min-height: 0;
+  }
+  body.review-focus .decision {
+    min-width: 0;
+    flex: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-stage,
+  .review-stage.is-low .review-reader,
+  .low-chance,
+  .low-chance-icon {
+    animation: none;
+  }
+  .review-reader {
+    transition: none;
+  }
+}
+
+/* ---- İlan penceresi: Geç / Seç çubuğu */
+.peek-decide {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border);
+  background: #1a2130;
+  --text: #faf8f4;
+  --surface-2: color-mix(in srgb, #faf8f4 9%, #1a2130);
+  --surface-3: color-mix(in srgb, #faf8f4 14%, #1a2130);
+  --border: color-mix(in srgb, #faf8f4 16%, #1a2130);
+  --border-strong: color-mix(in srgb, #faf8f4 28%, #1a2130);
+}
+.peek-decide .decision {
+  min-height: 52px;
+  font-size: 1.05rem;
+  border-radius: 14px;
+}
+.peek-error {
+  margin: 0 18px 10px;
+}
+.peek-body.is-low > .low-chance {
+  margin-bottom: 14px;
+}
+.peek-body.is-low .reader {
+  transform: scale(0.95);
+  transform-origin: 50% 0;
+  opacity: 0.85;
+  transition: transform 0.5s cubic-bezier(0.2, 0.85, 0.2, 1);
+}
+
+/* ------------------------------------------------------------------ İlan seç: test görünümü */
+.quiz {
+  gap: 16px;
+}
+.quiz-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.quiz-progress {
+  flex: 1;
+  display: flex;
+  gap: 5px;
+  min-width: 0;
+}
+.quiz-seg {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  transition: background 0.4s ease;
+}
+.quiz-seg.on {
+  background: color-mix(in srgb, var(--text) 55%, transparent);
+}
+.quiz-seg.now {
+  background: linear-gradient(90deg, #62b5b8, color-mix(in srgb, var(--text) 12%, transparent));
+}
+.quiz-count {
+  font: 600 15px/1 var(--mono, inherit);
+  color: var(--muted);
+  min-width: 52px;
+  text-align: right;
+}
+.quiz-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: 15px;
+  color: #1a2130;
+}
+.quiz-pill svg {
+  width: 15px;
+  height: 15px;
+}
+.quiz-pill.pass {
+  background: #f58b8b;
+}
+.quiz-pill.pick {
+  background: #93e29b;
+}
+.quiz-toolbar .btn.on {
+  background: #1a2130;
+  border-color: #1a2130;
+  color: #faf8f4;
+}
+.quiz-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 0px;
+  gap: 0;
+  align-items: start;
+  transition:
+    grid-template-columns 0.55s cubic-bezier(0.2, 0.85, 0.2, 1),
+    gap 0.55s ease;
+}
+.quiz-layout.with-list {
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 18px;
+}
+.quiz-list {
+  opacity: 0;
+  visibility: hidden;
+  transform: translateX(24px);
+  transition:
+    opacity 0.4s ease,
+    transform 0.55s cubic-bezier(0.2, 0.85, 0.2, 1),
+    visibility 0s 0.4s;
+  min-width: 0;
+}
+.quiz-layout.with-list .quiz-list {
+  opacity: 1;
+  visibility: visible;
+  transform: none;
+  transition:
+    opacity 0.4s 0.1s ease,
+    transform 0.55s cubic-bezier(0.2, 0.85, 0.2, 1),
+    visibility 0s;
+}
+.quiz-main {
+  min-width: 0;
+}
+.quiz-card {
+  max-width: 1040px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 22px 26px 18px;
+  border-radius: 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: 0 20px 50px rgba(26, 33, 48, 0.1);
+  transform-origin: 50% 0;
+  transition:
+    transform 0.55s cubic-bezier(0.2, 0.85, 0.2, 1),
+    border-color 0.4s ease,
+    max-width 0.55s ease;
+  animation: review-stage-in 0.45s cubic-bezier(0.2, 0.85, 0.2, 1) both;
+}
+.quiz-layout.with-list .quiz-card {
+  max-width: 100%;
+}
+/* Puan 50'nin altında: kart küçülür, kenarı uyarı rengine döner, yanında liste açılır. */
+.quiz-card.is-low {
+  transform: scale(0.96);
+  border-color: rgba(229, 147, 121, 0.65);
+  animation: review-shrink 0.6s cubic-bezier(0.2, 0.85, 0.2, 1) both;
+}
+.quiz-card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.quiz-no {
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+.quiz-score {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  background: rgba(98, 181, 184, 0.16);
+  color: #2e7f84;
+}
+.quiz-score.low {
+  background: rgba(229, 147, 121, 0.18);
+  color: #b4573f;
+}
+.quiz-state {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: #1a2130;
+}
+.quiz-state.pick {
+  background: #93e29b;
+}
+.quiz-state.pass {
+  background: #f58b8b;
+}
+/* İlan içeriği kendi içinde kayar; tamamı okunabilsin. */
+.quiz-body {
+  max-height: calc(100vh - 360px);
+  min-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 10px 12px 2px;
+  border-radius: 12px;
+  scrollbar-gutter: stable;
+  outline: none;
+}
+.quiz-body:focus-visible {
+  box-shadow: 0 0 0 2px rgba(98, 181, 184, 0.55);
+}
+.quiz-body .reader {
+  max-width: 82ch;
+}
+body.review-focus .quiz-body {
+  max-height: calc(100vh - 300px);
+}
+.quiz-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.quiz-choice {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 62px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.12rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background 0.2s ease,
+    border-color 0.2s ease,
+    transform 0.15s ease;
+}
+.quiz-choice .btn-icon {
+  width: 20px;
+  height: 20px;
+}
+.quiz-choice:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.quiz-choice:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.quiz-key {
+  position: absolute;
+  left: 18px;
+  font: 600 12px/1 var(--mono, inherit);
+  opacity: 0.5;
+}
+.quiz-choice.pass:hover:not(:disabled),
+.quiz-choice.pass.on {
+  background: rgba(245, 139, 139, 0.2);
+  border-color: #f58b8b;
+}
+.quiz-choice.pick:hover:not(:disabled),
+.quiz-choice.pick.on {
+  background: rgba(147, 226, 155, 0.28);
+  border-color: #5fc56b;
+}
+.quiz-choice.pass.on {
+  background: #f58b8b;
+  color: #1a2130;
+}
+.quiz-choice.pick.on {
+  background: #93e29b;
+  color: #1a2130;
+}
+.quiz-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+@media (max-width: 900px) {
+  .quiz-layout,
+  .quiz-layout.with-list {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .quiz-layout:not(.with-list) .quiz-list {
+    display: none;
+  }
+  .quiz-card {
+    padding: 16px;
+  }
+  .quiz-body {
+    max-height: 60vh;
+  }
+  .quiz-pill {
+    padding: 6px 10px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .quiz-layout,
+  .quiz-list,
+  .quiz-card {
+    transition: none;
+    animation: none;
+  }
+}
+/* Kart ekran yüksekliğine sabit: Geç / Seç her zaman görünür, yalnızca ilan içeriği kayar. */
+.quiz-card {
+  height: calc(100vh - 236px);
+  min-height: 460px;
+}
+body.review-focus .quiz-card {
+  height: calc(100vh - 196px);
+}
+.quiz-body,
+body.review-focus .quiz-body {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+}
+.quiz-card > .low-chance,
+.quiz-card-head,
+.quiz-actions,
+.quiz-nav {
+  flex: none;
+}
+.reader-text p {
+  white-space: pre-line;
+}
+@media (max-width: 900px) {
+  .quiz-card,
+  body.review-focus .quiz-card {
+    height: auto;
+    min-height: 0;
+  }
+  .quiz-body,
+  body.review-focus .quiz-body {
+    max-height: 60vh;
+  }
+}
+
+/* İlan seç: Türkiye / Yurt dışı ve şehir */
+.region-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.region-city {
+  min-width: 200px;
+}
+.gcv-apply {
+  margin-left: 8px;
+}
+
+/* "İlan şansınız yüzde 50'nin altına düştü" uyarısı: daha küçük, tek satıra yakın */
+.low-chance {
+  gap: 8px;
+  align-items: center;
+  padding: 6px 12px;
+  border-radius: 10px;
+}
+.low-chance strong {
+  display: inline;
+  font-size: 0.84rem;
+}
+.low-chance span:not(.low-chance-icon) {
+  font-size: 0.78rem;
+  margin-left: 6px;
+}
+.low-chance-icon {
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+}
+
+/* ------------------------------------------------------------------ İlan seç: minimal Geç / Seç */
+.quiz-actions {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+}
+.quiz-choice {
+  flex: 0 1 200px;
+  min-height: 46px;
+  padding: 0 22px 0 8px;
+  gap: 10px;
+  border-radius: 999px;
+  font-size: 0.98rem;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  border: 1px solid transparent;
+  box-shadow: 0 6px 18px rgba(26, 33, 48, 0.06);
+  transition:
+    transform 0.25s cubic-bezier(0.2, 0.85, 0.2, 1),
+    box-shadow 0.25s ease,
+    background 0.25s ease,
+    color 0.25s ease;
+}
+/* İkon yuvarlak bir rozetin içinde */
+.quiz-choice .btn-icon,
+.quiz-choice .spinner {
+  width: 30px;
+  height: 30px;
+  padding: 7px;
+  border-radius: 50%;
+  flex: none;
+  transition: transform 0.35s cubic-bezier(0.3, 1.6, 0.4, 1);
+}
+.quiz-choice.pass {
+  background: rgba(245, 139, 139, 0.12);
+  color: #b4573f;
+}
+.quiz-choice.pass .btn-icon {
+  background: rgba(245, 139, 139, 0.22);
+}
+.quiz-choice.pick {
+  background: rgba(98, 181, 184, 0.14);
+  color: #2b7a7e;
+}
+.quiz-choice.pick .btn-icon {
+  background: rgba(98, 181, 184, 0.28);
+}
+.quiz-choice:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 24px rgba(26, 33, 48, 0.1);
+}
+.quiz-choice.pass:hover:not(:disabled) {
+  background: rgba(245, 139, 139, 0.2);
+  border-color: transparent;
+}
+.quiz-choice.pick:hover:not(:disabled) {
+  background: rgba(98, 181, 184, 0.24);
+  border-color: transparent;
+}
+.quiz-choice.pass:hover:not(:disabled) .btn-icon {
+  transform: rotate(90deg);
+}
+.quiz-choice.pick:hover:not(:disabled) .btn-icon {
+  transform: scale(1.15);
+}
+.quiz-choice:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
+}
+.quiz-choice.pass.on {
+  background: #f3a3a3;
+  color: #fff;
+}
+.quiz-choice.pass.on .btn-icon {
+  background: rgba(255, 255, 255, 0.3);
+}
+.quiz-choice.pick.on {
+  background: #62b5b8;
+  color: #fff;
+}
+.quiz-choice.pick.on .btn-icon {
+  background: rgba(255, 255, 255, 0.3);
+}
+.quiz-key {
+  position: static;
+  order: 3;
+  margin-left: 2px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 10px;
+  opacity: 0.45;
+  background: rgba(26, 33, 48, 0.06);
+}
+.quiz-choice.on .quiz-key {
+  background: rgba(255, 255, 255, 0.25);
+  opacity: 0.8;
+}
+
+/* ------------------------------------------------------------------ İlan alanları: buzlu cam */
+.quiz-card,
+.quiz-list,
+.peek-panel {
+  /* Buzlu cam görünümü bulanıklıksız taklit edilir: büyük alanlarda canlı backdrop-filter,
+     arkadaki hareketli yıldızlar yüzünden her karede yeniden hesaplanıp sayfayı kasıyordu. */
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.18) 60%),
+    rgba(250, 251, 252, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  box-shadow:
+    0 24px 60px rgba(26, 33, 48, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+.quiz-card.is-low {
+  border-color: rgba(229, 147, 121, 0.55);
+}
+/* Kartın içindeki uyum kutusu da yarı saydam */
+.quiz-body .reader-fit,
+.quiz-body [class*='fit'] {
+  background: rgba(255, 255, 255, 0.45);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+.quiz-list .review-item.active {
+  background: rgba(98, 181, 184, 0.16);
+}
+.peek-actions {
+  background: rgba(255, 255, 255, 0.4);
+}
+[data-theme='dark'] .quiz-card,
+[data-theme='dark'] .quiz-list,
+[data-theme='dark'] .peek-panel {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 60%),
+    rgba(26, 33, 48, 0.86);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+[data-theme='dark'] .quiz-body .reader-fit,
+[data-theme='dark'] .quiz-body [class*='fit'] {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .quiz-card,
+  .quiz-list,
+  .peek-panel {
+    background: var(--surface);
+  }
+}
+/* Bölge satırı eklendi: kart ekrana sığsın */
+.quiz-card {
+  height: calc(100vh - 300px);
+}
+body.review-focus .quiz-card {
+  height: calc(100vh - 272px);
+}
+.quiz-choice.pick {
+  background: rgba(98, 181, 184, 0.2);
+  color: #23686b;
+}
+.quiz-choice.pass {
+  background: rgba(245, 139, 139, 0.16);
+}
+@media (max-width: 900px) {
+  .quiz-card,
+  body.review-focus .quiz-card {
+    height: auto;
+  }
+}
+
+/* Seçtiklerim: ilanın süre durumu */
+.expiry-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--success-soft);
+  color: var(--success);
+}
+.expiry-badge.expired {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.expiry-badge.stale {
+  background: var(--warning-soft);
+  color: var(--peach-ink, var(--warning));
+}
+.expiry-note {
+  margin: 4px 0 0;
+  color: var(--text-muted, inherit);
+  opacity: 0.8;
+}
+.picked-row.is-expired {
+  opacity: 0.62;
+}
+.picked-row.is-expired:hover {
+  opacity: 1;
+}
+.picked-summary .expired-sum strong {
+  color: var(--danger);
+}
+.region-bar .fetch-now {
+  order: 10;
+  margin-left: auto;
+}
+.region-bar .fetch-note {
+  order: 11;
+  flex-basis: 100%;
+  text-align: right;
+}
+
+/* İlan metni: Türkçeye çevir */
+.reader-section-head {
+  align-items: center;
+  gap: 10px;
+}
+.reader-section-head .reader-section {
+  margin: 0;
+}
+.translate-btn {
+  gap: 6px;
+}
+.reader-text.translated p {
+  white-space: pre-line;
+}
+
+/* Stüdyo: Seçtiklerim şeridi */
+.studio-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.studio-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 240px;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border, rgba(127, 127, 127, 0.25));
+  background: var(--surface, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.studio-chip.is-active {
+  border-color: var(--accent, #6d5efc);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #6d5efc) 25%, transparent);
+  font-weight: 600;
+}
+.studio-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--success, #22a06b);
 }

@@ -154,7 +154,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   const Center(child: Hero(tag: 'k-logo', child: KLogo(size: 132, alive: true))),
                   const SizedBox(height: 8),
-                  Text('Kariyerizi', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
+                  Text('Kariyerizin', textAlign: TextAlign.center, style: theme.textTheme.headlineMedium),
                   const SizedBox(height: 4),
                   Text('Otomatik ilan · AI eşleştirme · İnsan onayı',
                       textAlign: TextAlign.center,

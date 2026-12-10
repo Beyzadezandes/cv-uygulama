@@ -59,6 +59,10 @@ class Job {
     required this.fitSummary,
     required this.pick,
     required this.createdAt,
+    this.expiry = 'active',
+    this.expiryNote = '',
+    this.titleTr = '',
+    this.descriptionTr = '',
   });
 
   final String id;
@@ -74,6 +78,12 @@ class Job {
   final String fitSummary;
   final String pick; // '' | 'picked' | 'passed'
   final String createdAt;
+  /// 'active' | 'expired' (son başvuru tarihi geçti) | 'stale' (uzun süredir kaynakta görünmüyor)
+  final String expiry;
+  final String expiryNote;
+  /// "Türkçeye çevir" ile saklanan çeviri (boşsa çevrilmedi).
+  final String titleTr;
+  final String descriptionTr;
 
   factory Job.fromJson(Map<String, dynamic> j) {
     final analysis = j['analysis'] is Map ? j['analysis'] as Map : const {};
@@ -92,10 +102,14 @@ class Job {
       fitSummary: _s(analysis['fit_summary']),
       pick: _s(j['pick']),
       createdAt: _s(j['created_at']),
+      expiry: _s(j['expiry']).isEmpty ? 'active' : _s(j['expiry']),
+      expiryNote: _s(j['expiry_note']),
+      titleTr: _s(j['title_tr']),
+      descriptionTr: _s(j['description_tr']),
     );
   }
 
-  Job copyWith({String? pick}) => Job(
+  Job copyWith({String? pick, String? titleTr, String? descriptionTr}) => Job(
         id: id,
         title: title,
         company: company,
@@ -109,6 +123,10 @@ class Job {
         fitSummary: fitSummary,
         pick: pick ?? this.pick,
         createdAt: createdAt,
+        expiry: expiry,
+        expiryNote: expiryNote,
+        titleTr: titleTr ?? this.titleTr,
+        descriptionTr: descriptionTr ?? this.descriptionTr,
       );
 }
 

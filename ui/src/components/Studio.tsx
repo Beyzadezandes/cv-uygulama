@@ -12,6 +12,7 @@ import {
   sectionLabel,
 } from './ui'
 import type { BaseCV, HealthStatus, JobPostingView, TailoredApplication } from '../types'
+import { htmlToText } from './jobs/shared'
 
 /** Üretilen metni yazılıyormuş gibi kısa sürede ekrana döker (gerçek içerik zaten hazırdır). */
 function useTypewriter(onTick: (cv: string, cover: string) => void) {
@@ -41,6 +42,9 @@ interface Props {
   application: TailoredApplication | null
   onApplicationChange: (app: TailoredApplication | null) => void
   onGoToApproval: () => void
+  /** Seçtiklerim: üstteki şeritten hangi ilan için çalışılacağı seçilir. */
+  pickedJobs?: JobPostingView[]
+  onSelectJob?: (jobId: string) => void
 }
 
 export default function Studio({
@@ -49,6 +53,8 @@ export default function Studio({
   application,
   onApplicationChange,
   onGoToApproval,
+  pickedJobs = [],
+  onSelectJob,
 }: Props) {
   const [cvText, setCvText] = useState('')
   const [cover, setCover] = useState('')
@@ -156,21 +162,67 @@ export default function Studio({
           <span>
             Dil modeli ayarlı değil. Ücretsiz yerel model için Ollama’yı kurun ve <span className="mono">.env</span>{' '}
             dosyasına <span className="mono">LLM_BASE_URL=http://localhost:11434/v1</span> ile{' '}
-            <span className="mono">LLM_MODEL</span> yazın (README › Dil modeli). O zamana kadar şablonla üretilir.
+            <span className="mono">LLM_MODEL</span> yazın (docs/KILAVUZ.md › Dil modeli). O zamana kadar şablonla üretilir.
           </span>
         )}
       </div>
+
+      {pickedJobs.length > 0 && onSelectJob && (
+        <div className="studio-picker" role="tablist" aria-label="Seçtiğiniz ilanlar">
+          <span className="small muted">Seçtiklerim:</span>
+          {pickedJobs.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={item.id === job?.id}
+              className={`studio-chip${item.id === job?.id ? ' is-active' : ''}`}
+              onClick={() => onSelectJob(item.id)}
+              title={`${item.title} · ${item.company}`}
+            >
+              <span className="truncate">{item.title || 'Başlıksız ilan'}</span>
+              {item.application_id && <i className="studio-chip-dot" aria-label="CV hazır" />}
+            </button>
+          ))}
+        </div>
+      )}
 
       {message && <Alert kind="success">{message}</Alert>}
       {error && <Alert kind="error">{error}</Alert>}
 
       {!job ? (
         <Card title="İlan seçilmedi">
-          <EmptyState message="“İlan Akışı ve Analiz” sekmesinden bir ilan seçin." />
+          <EmptyState
+            message={
+              pickedJobs.length
+                ? 'Yukarıdaki Seçtiklerim şeridinden bir ilan seçin; CV’yi istediğiniz zaman oluşturursunuz.'
+                : 'Önce İlan seç sayfasında beğendiğiniz ilanları “Seç” ile ayırın.'
+            }
+          />
         </Card>
       ) : (
         <div className="split">
           <div className="stack">
+            <Card title={job.title || 'Seçilen ilan'} subtitle={`Seçilen ilan · ${job.company || job.source}`}>
+              <div className="stack" style={{ gap: 10 }}>
+                <dl className="kv">
+                  <dt>Şirket</dt>
+                  <dd>{job.company || '—'}</dd>
+                  <dt>Konum</dt>
+                  <dd>{job.location || '—'}</dd>
+                  <dt>Çalışma biçimi</dt>
+                  <dd>{job.employment_type || '—'}</dd>
+                  <dt>Başvuru</dt>
+                  <dd className="small mono truncate" title={job.apply_url}>
+                    {job.apply_url}
+                  </dd>
+                </dl>
+                <p className="small muted studio-job-desc" style={{ margin: 0 }}>
+                  {htmlToText(job.description || '')}
+                </p>
+              </div>
+            </Card>
+
             <Card
               title="Referans Ana CV (değişmez)"
               subtitle="Üretilen içerik yalnızca bu kaydı temel alır."
@@ -193,27 +245,7 @@ export default function Studio({
               </dl>
             </Card>
 
-            <Card title="İlan detayı" subtitle={`${job.source} · ${job.title}`}>
-              <div className="stack" style={{ gap: 10 }}>
-                <dl className="kv">
-                  <dt>Şirket</dt>
-                  <dd>{job.company || '—'}</dd>
-                  <dt>Konum</dt>
-                  <dd>{job.location || '—'}</dd>
-                  <dt>Çalışma biçimi</dt>
-                  <dd>{job.employment_type || '—'}</dd>
-                  <dt>Başvuru</dt>
-                  <dd className="small mono truncate" title={job.apply_url}>
-                    {job.apply_url}
-                  </dd>
-                </dl>
-                <p className="small muted" style={{ margin: 0 }}>
-                  {job.description}
-                </p>
-              </div>
-            </Card>
-
-            <Card title="CrowdAI analizi">
+            <Card title="Uyum analizi">
               {job.analysis ? (
                 <div className="stack" style={{ gap: 10 }}>
                   <p className="small" style={{ margin: 0 }}>
@@ -255,7 +287,8 @@ export default function Studio({
           </div>
 
           <div className="stack">
-            <ScrollFocus maxScale={1.28} label="İlana özel CV inceleme alanı">
+            {/* CV oluşturulunca kart büyümez, yerinde kalır. */}
+            <ScrollFocus maxScale={1.12} enabled={!application && !busy} label="İlana özel CV inceleme alanı">
             <Card
               title="İlana Özel ATS Uyumlu CV"
               subtitle="Düz metin, ATS ayrıştırıcılarına uygun."

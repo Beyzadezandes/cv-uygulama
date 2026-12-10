@@ -91,7 +91,7 @@ export default function OverviewHero({
           ))}
         </svg>
         <div className="hero-k">
-          <CrystalK size={260} title="Kariyerİzi kristal K" />
+          <CrystalK size={260} title="Kariyerİzin kristal K" shine />
         </div>
         {nodes.map((node, i) => (
           <button

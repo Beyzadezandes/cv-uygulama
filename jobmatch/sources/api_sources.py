@@ -100,6 +100,7 @@ def _finalize(source: str, native_id: str, job: Dict[str, str]) -> RawJob:
         "description": job.get("description", ""),
         "apply_url": job.get("apply_url", ""),
         "content_hash": content_hash,
+        "expires_at": job.get("expires_at", ""),
     }
 
 
@@ -126,6 +127,9 @@ class ApiSource:
     #: Kullanım koşulları gereği gösterilmesi gereken kaynak notu.
     attribution: str = ""
     enabled_by_default: bool = True
+    #: Kaynak "istek sınırı aşıldı" (HTTP 429) dediğinde yeniden denemeden önce beklenen süre.
+    #: Günlük kotası olan kaynaklarda (Jooble) uzun tutulur; kota dolunca boşuna istek atılmaz.
+    rate_limit_cooldown_seconds: float = 3600
     kind: str = field(default="api", init=False)
 
     def is_configured(self, api_key: str = "") -> bool:
@@ -347,6 +351,7 @@ def _kariyer_kapisi_parse(payload: Any, query: str, limit: int, today: Optional[
                     "employment_type": _text(item.get("ilanTuru")) or "Kamu",
                     "description": description,
                     "apply_url": link,
+                    "expires_at": end[:10] if end else "",
                 },
             )
         )
@@ -373,7 +378,11 @@ API_SOURCES: Dict[str, ApiSource] = {
         build_request=_jooble_request,
         parse=_jooble_parse,
         requires_key=True,
-        min_interval_seconds=600,
+        # Ücretsiz anahtarın günlük istek kotası var: otomatik toplama birkaç arama terimiyle
+        # sık çalıştığından sorgu başına saatte en fazla bir istek atılır.
+        min_interval_seconds=3600,
+        # Kota dolduğunda (HTTP 429) 3 saat beklenir.
+        rate_limit_cooldown_seconds=3 * 3600,
         attribution="İlanlar Jooble üzerinden listelenir.",
     ),
     "remotive": ApiSource(

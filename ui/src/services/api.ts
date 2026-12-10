@@ -318,6 +318,11 @@ export const api = {
   autoCollect: () => request<AutoCollectStatus>('/auto-collect'),
   updateAutoCollect: (payload: AutoCollectConfig) =>
     request<AutoCollectStatus>('/auto-collect', { method: 'PUT', body: JSON.stringify(payload) }),
+  translateJob: (jobId: string) =>
+    request<{ title: string; description: string; cached: boolean }>(`/jobs/${encodeURIComponent(jobId)}/translate`, {
+      method: 'POST',
+    }),
+  fetchJobsNow: () => request<{ ok: boolean; message: string }>('/jobs/fetch-now', { method: 'POST' }),
   runAutoCollect: () => request<ScrapeRunView>('/auto-collect/run', { method: 'POST' }),
   autoCollectRuns: (limit = 50) => request<ScrapeRunView[]>(`/auto-collect/runs${query({ limit })}`),
 

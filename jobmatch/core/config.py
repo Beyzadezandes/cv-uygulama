@@ -45,14 +45,14 @@ DEFAULT_SOURCES: Tuple[str, ...] = (
 #: API'ye erişebilecek ana makine adları (DNS rebinding koruması).
 DEFAULT_ALLOWED_HOSTS: Tuple[str, ...] = ("127.0.0.1", "localhost", "::1")
 
-#: Vite geliştirme sunucusunun kullanabileceği yerel portlar: 5173 doluysa (ör. önceki
-#: bir baslat.bat penceresi açık kaldıysa) Vite kendiliğinden 5174, 5175... portuna geçer;
-#: 4173 `vite preview` içindir. Yalnızca bu bilgisayarın adresleri (127.0.0.1/localhost).
-VITE_DEV_PORTS: Tuple[int, ...] = (*range(5173, 5200), 4173)
+#: Vite geliştirme sunucusunun portu (5173, `strictPort` ile sabit; doluysa başka porta
+#: geçmez, açıkça hata verir) ve `vite preview` portu (4173). Yalnızca bu bilgisayarın
+#: adresleri (127.0.0.1/localhost) izinlidir.
+VITE_DEV_PORTS: Tuple[int, ...] = (5173, 4173)
 
 #: API'yi tarayıcıdan kullanabilecek arayüz adresleri. "*" kabul edilmez.
 DEFAULT_ALLOWED_ORIGINS: Tuple[str, ...] = (
-    # Vite geliştirme arayüzü (5173 ve dolu olduğunda geçtiği sonraki portlar)
+    # Vite geliştirme arayüzü (5173) ve önizleme (4173)
     *(f"http://{host}:{port}" for port in VITE_DEV_PORTS for host in ("127.0.0.1", "localhost")),
     "http://127.0.0.1:8000",  # FastAPI'nin sunduğu derlenmiş arayüz ve /docs
     "http://localhost:8000",
@@ -228,6 +228,9 @@ class Settings:
     auto_collect_review_score: int
     auto_collect_run_on_start: bool
     auto_purge_demo: bool
+    #: Günlük düzen: bugün çekilen ilanlar incelenmeden yeni otomatik çekim yapılmaz;
+    #: gece 00:00'dan (İstanbul) sonra seçilmemiş eski ilanlar silinir, yenileri çekilir.
+    daily_job_cycle: bool
     # Kullanıcı hesapları
     allow_registration: bool
     #: Oturum çerezi yalnızca HTTPS üzerinden gönderilsin mi (yayında açık).
@@ -301,7 +304,7 @@ def load_settings() -> Settings:
         scraper_live_enabled=_bool("SCRAPER_LIVE_ENABLED", False),
         scraper_sources=tuple(s.lower() for s in _csv("SCRAPER_SOURCES", DEFAULT_SOURCES)),
         scraper_enable_linkedin=_bool("SCRAPER_ENABLE_LINKEDIN", False),
-        scraper_user_agent=_env("SCRAPER_USER_AGENT", "JobMatchBot/1.0"),
+        scraper_user_agent=_env("SCRAPER_USER_AGENT", "KariyerizinBot/1.0"),
         scraper_timeout_seconds=_float("SCRAPER_TIMEOUT_SECONDS", 20.0, 1.0),
         scraper_max_retries=_int("SCRAPER_MAX_RETRIES", 3, 1, 10),
         scraper_min_delay_seconds=_float("SCRAPER_MIN_DELAY_SECONDS", 0.8, 0.0),
@@ -356,6 +359,7 @@ def load_settings() -> Settings:
         auto_collect_review_score=_int("AUTO_COLLECT_REVIEW_SCORE", 40, 0, 100),
         auto_collect_run_on_start=_bool("AUTO_COLLECT_RUN_ON_START", True),
         auto_purge_demo=_bool("AUTO_PURGE_DEMO", True),
+        daily_job_cycle=_bool("DAILY_JOB_CYCLE", True),
         allow_registration=_bool("ALLOW_REGISTRATION", True),
         session_cookie_secure=_bool("SESSION_COOKIE_SECURE", public_url().startswith("https://")),
         google_client_id=_env("GOOGLE_CLIENT_ID"),

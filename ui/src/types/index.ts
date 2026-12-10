@@ -154,6 +154,11 @@ export interface JobPosting {
   status: JobStatus
   query: string
   is_demo: boolean
+  /** Son başvuru tarihi (YYYY-AA-GG) ya da boş. */
+  expires_at: string
+  /** 'Türkçeye çevir' ile saklanan çeviri (boşsa çevrilmedi). */
+  title_tr: string
+  description_tr: string
   created_at: string
 }
 
@@ -166,6 +171,9 @@ export interface JobPostingView extends JobPosting {
   /** Kullanıcının kendi kararı: '' (incelenmedi) | 'picked' (seçtim) | 'passed' (geçtim). */
   pick: PickDecision
   picked_at: string
+  /** 'active' | 'expired' (son başvuru geçti) | 'stale' (süresi geçmiş olabilir). */
+  expiry: 'active' | 'expired' | 'stale'
+  expiry_note: string
 }
 
 export type PickDecision = '' | 'picked' | 'passed'

@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../models.dart';
+import '../region.dart';
 import '../widgets/k_logo.dart';
 import '../widgets/ui.dart';
 import 'cvs.dart';
@@ -22,6 +23,29 @@ class JobsScreen extends StatefulWidget {
 class JobsScreenState extends State<JobsScreen> {
   String _filter = 'pending';
   String _query = '';
+  String _region = 'all'; // all | tr | abroad
+  String _city = '';
+  bool _fetching = false;
+
+  Future<void> _fetchNow() async {
+    setState(() => _fetching = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final message = await widget.home.widget.api.fetchJobsNow();
+      await widget.home.refresh();
+      messenger.showSnackBar(SnackBar(content: Text(message.isEmpty ? 'İlanlar güncellendi.' : message)));
+      // Çekim sunucuda arka planda sürer: yeni ilanlar geldikçe listeyi birkaç kez yenile.
+      for (final seconds in const [45, 120, 240]) {
+        Future.delayed(Duration(seconds: seconds), () {
+          if (mounted) widget.home.refresh();
+        });
+      }
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _fetching = false);
+    }
+  }
 
   static const filters = [('pending', 'Bekleyen'), ('picked', 'Seçtiklerim'), ('passed', 'Geçtiklerim'), ('all', 'Tümü')];
 
@@ -29,7 +53,20 @@ class JobsScreenState extends State<JobsScreen> {
   Widget build(BuildContext context) {
     final home = widget.home;
     final q = _query.toLowerCase();
+    final trJobs = home.jobs.where((j) => isTurkey(j.location)).toList();
+    final cityCounts = <String, int>{};
+    for (final j in trJobs) {
+      final c = cityOf(j.location);
+      if (c != null) cityCounts[c] = (cityCounts[c] ?? 0) + 1;
+    }
+    final cities = cityCounts.entries.toList()
+      ..sort((a, b) => b.value != a.value ? b.value.compareTo(a.value) : a.key.compareTo(b.key));
+    final regionCounts = {'all': home.jobs.length, 'tr': trJobs.length, 'abroad': home.jobs.length - trJobs.length};
     final list = home.jobs.where((j) {
+      final inTr = isTurkey(j.location);
+      if (_region == 'tr' && !inTr) return false;
+      if (_region == 'abroad' && inTr) return false;
+      if (_region == 'tr' && _city.isNotEmpty && cityOf(j.location) != _city) return false;
       final byFilter = switch (_filter) {
         'pending' => j.pick.isEmpty,
         'picked' => j.pick == 'picked',
@@ -51,9 +88,45 @@ class JobsScreenState extends State<JobsScreen> {
               onChanged: (v) => setState(() => _query = v.trim()),
             ),
             const SizedBox(height: 8),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: [
+                for (final (id, label) in const [('all', 'Tümü'), ('tr', 'Türkiye'), ('abroad', 'Yurt dışı')])
+                  ButtonSegment(value: id, label: Text('$label ${regionCounts[id]}')),
+              ],
+              selected: {_region},
+              onSelectionChanged: (v) => setState(() {
+                _region = v.first;
+                if (_region != 'tr') _city = '';
+              }),
+            ),
+            if (_region == 'tr') ...[
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: _city,
+                isExpanded: true,
+                decoration: const InputDecoration(prefixIcon: Icon(Icons.location_city_outlined), labelText: 'Şehir'),
+                items: [
+                  DropdownMenuItem(value: '', child: Text('Tüm şehirler (${trJobs.length})')),
+                  for (final e in cities) DropdownMenuItem(value: e.key, child: Text('${e.key} (${e.value})')),
+                ],
+                onChanged: (v) => setState(() => _city = v ?? ''),
+              ),
+            ],
+            const SizedBox(height: 8),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ActionChip(
+                    avatar: _fetching
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.refresh, size: 18),
+                    label: const Text('Yeni ilan çek'),
+                    onPressed: _fetching ? null : _fetchNow,
+                  ),
+                ),
                 for (final (id, label) in filters)
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -78,7 +151,7 @@ class JobsScreenState extends State<JobsScreen> {
                 padding: const EdgeInsets.all(32),
                 child: Text(
                   home.jobs.isEmpty
-                      ? 'Henüz ilan yok. İlanları web sitesindeki "İlan bul" ekranından toplayın.'
+                      ? 'Henüz ilan yok. Yukarıdaki "Yeni ilan çek" ile ilanları toplayın.'
                       : 'Bu filtrede ilan yok.',
                   textAlign: TextAlign.center,
                 ),
@@ -136,6 +209,10 @@ class JobTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13, color: Palette.slate.withValues(alpha: 0.65)),
                   ),
+                  if (job.expiry != 'active') ...[
+                    const SizedBox(height: 4),
+                    ExpiryTag(expiry: job.expiry),
+                  ],
                 ]),
               ),
               if (job.pick == 'picked') const Icon(Icons.bookmark, color: Palette.aqua),
@@ -200,6 +277,28 @@ class _JobSheet extends StatefulWidget {
 class _JobSheetState extends State<_JobSheet> {
   bool _busy = false;
   String? _error;
+  bool _showTr = false;
+  bool _translating = false;
+
+  Future<void> _toggleTranslation() async {
+    if (_showTr || job.descriptionTr.isNotEmpty) {
+      setState(() => _showTr = !_showTr);
+      return;
+    }
+    setState(() {
+      _translating = true;
+      _error = null;
+    });
+    try {
+      final (title, description) = await widget.home.widget.api.translate(job.id);
+      widget.home.updateJob(job.copyWith(titleTr: title, descriptionTr: description));
+      if (mounted) setState(() => _showTr = true);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } finally {
+      if (mounted) setState(() => _translating = false);
+    }
+  }
 
   Job get job => widget.home.jobs.firstWhere((j) => j.id == widget.jobId);
 
@@ -239,12 +338,23 @@ class _JobSheetState extends State<_JobSheet> {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(j.title, style: theme.textTheme.titleLarge),
+                Text(_showTr && j.titleTr.isNotEmpty ? j.titleTr : j.title, style: theme.textTheme.titleLarge),
                 Text([j.company, j.location, j.source].where((s) => s.isNotEmpty).join(' · '),
                     style: TextStyle(color: Palette.slate.withValues(alpha: 0.65))),
               ]),
             ),
           ]),
+          if (j.expiry != 'active') ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              ExpiryTag(expiry: j.expiry),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(j.expiryNote,
+                    style: TextStyle(fontSize: 12.5, color: Palette.slate.withValues(alpha: 0.7))),
+              ),
+            ]),
+          ],
           const SizedBox(height: 16),
           Row(children: [
             Expanded(
@@ -303,12 +413,78 @@ class _JobSheetState extends State<_JobSheet> {
           ],
           if (j.description.isNotEmpty) ...[
             const SizedBox(height: 16),
-            Text('İlan metni', style: theme.textTheme.titleMedium),
+            Row(children: [
+              Expanded(
+                child: Text(_showTr ? 'İlan metni (Türkçe)' : 'İlan metni', style: theme.textTheme.titleMedium),
+              ),
+              if (!looksTurkish('${j.title} ${j.description}') || j.descriptionTr.isNotEmpty)
+                TextButton.icon(
+                  onPressed: _translating ? null : _toggleTranslation,
+                  icon: _translating
+                      ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                      : const Icon(Icons.translate, size: 18),
+                  label: Text(_translating ? 'Çevriliyor…' : (_showTr ? 'Orijinali göster' : 'Türkçeye çevir')),
+                ),
+            ]),
             const SizedBox(height: 4),
-            SelectableText(j.description, style: const TextStyle(height: 1.45)),
+            SelectableText(_showTr && j.descriptionTr.isNotEmpty ? j.descriptionTr : plainText(j.description),
+                style: const TextStyle(height: 1.45)),
           ],
         ],
       ),
     );
   }
 }
+
+/// Süresi geçmiş / eski ilan etiketi.
+class ExpiryTag extends StatelessWidget {
+  const ExpiryTag({super.key, required this.expiry});
+  final String expiry;
+
+  @override
+  Widget build(BuildContext context) {
+    final expired = expiry == 'expired';
+    final color = expired ? const Color(0xFFC8664E) : const Color(0xFFD49A2A);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.4)),
+      ),
+      child: Text(expired ? 'Süresi geçmiş' : 'Eski olabilir',
+          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: color)),
+    );
+  }
+}
+
+/// Metin Türkçe mi? (Türkçeye özgü harf oranı ve sık sözcüklerle kaba tahmin.)
+bool looksTurkish(String text) {
+  final sample = text.length > 1500 ? text.substring(0, 1500).toLowerCase() : text.toLowerCase();
+  if (sample.trim().isEmpty) return true;
+  final letters = RegExp(r'[a-zçğıöşü]').allMatches(sample).length;
+  final special = RegExp(r'[çğış]').allMatches(sample).length;
+  final words = RegExp(r'(?:^|\s)(ve|bir|için|ile|olarak|deneyim|aranıyor|sahip|olan)(?=[\s,.;:]|$)')
+      .allMatches(sample)
+      .length;
+  return special / (letters == 0 ? 1 : letters) > 0.012 || words >= 3;
+}
+
+/// HTML ilan metnini okunur düz metne çevirir.
+String plainText(String raw) {
+  if (!raw.contains('<')) return raw;
+  return raw
+      .replaceAll(RegExp(r'<\s*br\s*/?>', caseSensitive: false), '\n')
+      .replaceAll(RegExp(r'</\s*(p|div|li|h[1-6])\s*>', caseSensitive: false), '\n')
+      .replaceAll(RegExp(r'<li[^>]*>', caseSensitive: false), '• ')
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&nbsp;', ' ')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&#39;', "'")
+      .replaceAll('&quot;', '"')
+      .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+      .trim();
+}
+

@@ -1,9 +1,10 @@
-// Kariyerizi sunucusuyla konuşan istemci.
+// Kariyerizin sunucusuyla konuşan istemci.
 //
 // Web sitesiyle aynı FastAPI uçlarını kullanır. Oturum, sunucunun verdiği `jm_session`
 // çerezidir; telefonda şifreli depoda (Android Keystore / iOS Keychain) saklanır.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -122,7 +123,11 @@ class Api {
         if (_session != null) 'Cookie': '$sessionCookie=$_session',
       };
 
-  Future<dynamic> _send(String method, String path, {Object? body, Map<String, dynamic>? query}) async {
+  /// Dil modeli ve ilan çekimi gibi uzun işler için bekleme süresi.
+  static const longTimeout = Duration(seconds: 180);
+
+  Future<dynamic> _send(String method, String path,
+      {Object? body, Map<String, dynamic>? query, Duration? wait}) async {
     final request = http.Request(method, uri(path, query))..headers.addAll(_headers);
     if (body != null) {
       request.headers['Content-Type'] = 'application/json';
@@ -130,14 +135,14 @@ class Api {
     }
     http.Response response;
     try {
-      response = await http.Response.fromStream(await _client.send(request).timeout(timeout));
+      response = await http.Response.fromStream(await _client.send(request).timeout(wait ?? timeout));
     } on TimeoutException {
       throw ApiException('Sunucu yanıt vermedi. Bağlantınızı kontrol edin.');
     } catch (_) {
       throw ApiException('Sunucuya ulaşılamadı ($server). Sunucu çalışıyor mu?');
     }
     _captureSession(response);
-    final text = utf8.decode(response.bodyBytes);
+    final text = utf8.decode(response.bodyBytes, allowMalformed: true);
     dynamic data;
     if (text.isNotEmpty) {
       try {
@@ -218,9 +223,21 @@ class Api {
   Future<Job> pick(String id, String decision) async => Job.fromJson(Map<String, dynamic>.from(
       await _send('PUT', '/jobs/${Uri.encodeComponent(id)}/pick', body: {'decision': decision})));
 
+  /// İlanı Türkçeye çevirir (sunucudaki dil modeliyle; çeviri saklanır, ikinci istek anında döner).
+  Future<(String, String)> translate(String id) async {
+    final data = Map<String, dynamic>.from(await _send('POST', '/jobs/${Uri.encodeComponent(id)}/translate', wait: longTimeout));
+    return ('${data['title'] ?? ''}', '${data['description'] ?? ''}');
+  }
+
+  /// "Yeni ilan çek": kaynaklardan yeni ilanları hemen çeker; sonuç mesajını döndürür.
+  Future<String> fetchJobsNow() async {
+    final data = await _send('POST', '/jobs/fetch-now', wait: longTimeout);
+    return data is Map ? '${data['message'] ?? ''}' : '';
+  }
+
   /// İlana özel CV ve kapak yazısı. `provider`: 'crowdai' (dil modeli) ya da 'local' (şablon).
   Future<Tailored> tailor(String jobId, {String provider = 'auto', bool regenerate = false}) async =>
-      Tailored.fromJson(Map<String, dynamic>.from(await _send('POST', '/tailor',
+      Tailored.fromJson(Map<String, dynamic>.from(await _send('POST', '/tailor', wait: longTimeout,
           body: {'job_id': jobId, 'provider': provider, 'regenerate': regenerate})));
 
   Future<List<GeneratedCv>> generatedCvs() async {
@@ -228,11 +245,47 @@ class Api {
     return [for (final j in (data as List? ?? const [])) GeneratedCv.fromJson(Map<String, dynamic>.from(j))];
   }
 
-  Future<GeneratedCv> generateCv(String jobId) async => GeneratedCv.fromJson(
-      Map<String, dynamic>.from(await _send('POST', '/generated-cvs', body: {'job_id': jobId})));
+  /// "İlanlar nasıl saklanır?" bilgilendirmesi bu cihazda bu hesaba gösterildi mi?
+  Future<bool> noticeSeen(String userId) async => (await _store.read('notice_jobs_$userId')) == '1';
+  Future<void> markNoticeSeen(String userId) => _store.write('notice_jobs_$userId', '1');
 
-  Future<Notifications> notifications() async =>
-      Notifications.fromJson(Map<String, dynamic>.from(await _send('GET', '/notifications', query: {'limit': 30})));
+  /// Üretilen CV'nin PDF dosyası (oturum çereziyle indirilir).
+  Future<Uint8List> pdfBytes(String id) async {
+    final request = http.Request('GET', uri('/generated-cvs/${Uri.encodeComponent(id)}/pdf', {'download': 'true'}))
+      ..headers.addAll(_headers)
+      ..headers['Accept'] = 'application/pdf';
+    http.Response response;
+    try {
+      response = await http.Response.fromStream(await _client.send(request).timeout(timeout));
+    } on TimeoutException {
+      throw ApiException('Sunucu yanıt vermedi. Bağlantınızı kontrol edin.');
+    } catch (_) {
+      throw ApiException('Sunucuya ulaşılamadı ($server). Sunucu çalışıyor mu?');
+    }
+    if (response.statusCode == 401) await _setSession(null);
+    if (response.statusCode >= 400) {
+      dynamic data;
+      try {
+        data = jsonDecode(utf8.decode(response.bodyBytes, allowMalformed: true));
+      } catch (_) {}
+      throw ApiException(_detail(data) ?? 'PDF indirilemedi (${response.statusCode}).', status: response.statusCode);
+    }
+    return response.bodyBytes;
+  }
+
+  Future<GeneratedCv> generateCv(String jobId) async => GeneratedCv.fromJson(
+      Map<String, dynamic>.from(await _send('POST', '/generated-cvs', body: {'job_id': jobId}, wait: longTimeout)));
+
+  /// Bildirim merkezi sunucuda yalnızca yönetici moduna açık; normal kullanıcıda (403) boş liste döner,
+  /// böylece ana ekranın geri kalanı yüklenmeye devam eder.
+  Future<Notifications> notifications() async {
+    try {
+      return Notifications.fromJson(Map<String, dynamic>.from(await _send('GET', '/notifications', query: {'limit': 30})));
+    } on ApiException catch (e) {
+      if (e.status == 403) return Notifications(unread: 0, items: const []);
+      rethrow;
+    }
+  }
 
   Future<void> markNotificationsRead() async => _send('POST', '/notifications/read');
 }

@@ -4,6 +4,12 @@ import { api } from '../services/api'
 import type { ApplicationView, GeneratedCV, JobPostingView } from '../types'
 import { Alert, Badge, Card, EmptyState, Field, Spinner } from './ui'
 import { IconDownload, IconEye, IconFile, IconRefresh, IconTrash } from './icons'
+import { applyUrlOf } from './jobs/shared'
+
+/** Yalnızca http(s) bağlantıları açılır (javascript: vb. engellenir). */
+function safeJobUrl(url: string): string {
+  return /^https?:\/\//i.test(url) ? url : ''
+}
 
 const STATUS: Record<GeneratedCV['status'], { label: string; tone: 'success' | 'accent' | 'danger' }> = {
   generated: { label: 'Oluşturuldu', tone: 'success' },
@@ -42,6 +48,15 @@ export default function GeneratedCvs({
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
+  // Son PDF'i üretilen ilan: başarı mesajının yanında "İlan sayfasına git" düğmesi çıkar.
+  const [justMadeFor, setJustMadeFor] = useState<string | null>(null)
+  const jobUrl = useCallback(
+    (id: string) => {
+      const job = jobs.find((j) => j.id === id)
+      return job ? safeJobUrl(applyUrlOf(job)) : ''
+    },
+    [jobs],
+  )
   const [jobId, setJobId] = useState('')
   const [language, setLanguage] = useState<'auto' | 'tr' | 'en'>('auto')
   const [preview, setPreview] = useState<GeneratedCV | null>(null)
@@ -109,8 +124,19 @@ export default function GeneratedCvs({
     }
   }
 
-  const generate = () =>
-    run('generate', () => api.generateCv({ job_id: jobId, language }), 'CV PDF olarak oluşturuldu ve kaydedildi.')
+  const generate = () => {
+    const target = jobId
+    setJustMadeFor(null)
+    void run(
+      'generate',
+      async () => {
+        const result = await api.generateCv({ job_id: target, language })
+        if (result.status !== 'failed') setJustMadeFor(target)
+        return result
+      },
+      'CV PDF olarak oluşturuldu ve kaydedildi.',
+    )
+  }
 
   const regenerate = (cv: GeneratedCV) => {
     const ok = window.confirm(
@@ -146,7 +172,24 @@ export default function GeneratedCvs({
       </div>
 
       {error && <Alert kind="error">{error}</Alert>}
-      {notice && <Alert kind="success">{notice}</Alert>}
+      {notice && (
+        <Alert kind="success">
+          {notice}
+          {justMadeFor && jobUrl(justMadeFor) && (
+            <>
+              {' '}
+              <a
+                className="btn btn-sm btn-primary gcv-apply"
+                href={jobUrl(justMadeFor)}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                İlan sayfasına git ve başvur ↗
+              </a>
+            </>
+          )}
+        </Alert>
+      )}
 
       <Card
         title="Yeni CV oluştur"
@@ -293,6 +336,17 @@ export default function GeneratedCvs({
                               <IconDownload /> PDF indir
                             </button>
                           )}
+                          {jobUrl(cv.job_id) && (
+                            <a
+                              className="btn btn-sm"
+                              href={jobUrl(cv.job_id)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title="İlanı kaynağında açın; başvuruyu orada siz gönderirsiniz"
+                            >
+                              İlan sayfası ↗
+                            </a>
+                          )}
                           <button
                             className="btn btn-sm btn-ghost"
                             type="button"
@@ -337,6 +391,11 @@ export default function GeneratedCvs({
                 <a className="btn btn-sm btn-primary" href={api.generatedCvPdfUrl(preview, true)} download={preview.file_name}>
                   <IconDownload /> PDF indir
                 </a>
+                {jobUrl(preview.job_id) && (
+                  <a className="btn btn-sm" href={jobUrl(preview.job_id)} target="_blank" rel="noopener noreferrer">
+                    İlan sayfası ↗
+                  </a>
+                )}
                 <button className="btn btn-sm" type="button" onClick={() => setPreview(null)}>
                   Kapat
                 </button>

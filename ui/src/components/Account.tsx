@@ -322,7 +322,7 @@ function AdminRequestCard({ user, onUserChange }: { user: User; onUserChange: (u
       {pending && !setupRequired ? (
         <p className="small" style={{ margin: 0 }}>
           <Badge tone="warning">Onay bekliyor</Badge> Başvurunuz {formatDate(user.admin_request_at)} tarihinde
-          gönderildi. Uygulama sahibi onayladığında Yönetici girişi ile Yönetim Paneli’ne girebilirsiniz.
+          gönderildi. Uygulama sahibi onayladığında yönetici adresinden (/#/yonetim) Yönetim Paneli’ne girebilirsiniz.
         </p>
       ) : (
         <form className="stack" onSubmit={submit}>

@@ -51,7 +51,7 @@ export default function NotificationBell({ onOpenAdmin }: { onOpenAdmin: () => v
         fresh.forEach((item) => window.setTimeout(() => setToasts((c) => c.filter((t) => t.id !== item.id)), TOAST_MS))
         if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
           for (const item of fresh.slice(0, 3)) {
-            new Notification(`Kariyerizi · ${LEVEL_LABEL[item.level]}: ${item.title}`, { body: item.message, tag: item.id })
+            new Notification(`Kariyerizin · ${LEVEL_LABEL[item.level]}: ${item.title}`, { body: item.message, tag: item.id })
           }
         }
       }

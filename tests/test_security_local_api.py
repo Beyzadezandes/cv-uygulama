@@ -49,7 +49,7 @@ def test_dns_rebinding_host_is_rejected(client):
 
 
 @pytest.mark.parametrize(
-    "origin", [UI, "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:5175", "http://127.0.0.1:5174"]
+    "origin", [UI, "http://localhost:5173", "http://127.0.0.1:8000", "http://localhost:4173"]
 )
 def test_local_ui_still_works(client, origin):
     read = client.get("/base-cv", headers={"Origin": origin, "Host": "127.0.0.1:8000"})
@@ -89,14 +89,17 @@ def test_wildcard_in_env_is_ignored(monkeypatch):
     assert "*" not in settings.allowed_hosts and "ornek.local" in settings.allowed_hosts
 
 
-def test_vite_fallback_port_can_post(client):
-    """5173 doluyken Vite 5174/5175'e geçer: oradan gelen kayıt istekleri de çalışmalı."""
-    for origin in ("http://localhost:5174", "http://127.0.0.1:5175"):
-        response = client.post("/base-cv/parse", json={"text": "Ad Soyad"}, headers={"Origin": origin})
-        assert response.status_code == 200, (origin, response.text)
+def test_only_fixed_vite_port_is_allowed(monkeypatch):
+    """Vite 5173'e sabit (strictPort); 5174+ gibi kayma portlarına izin verilmez."""
+    from jobmatch.core import config
+
+    monkeypatch.delenv("CORS_ALLOW_ORIGINS", raising=False)
+    settings = config.load_settings()
+    assert "http://localhost:5174" not in settings.cors_allow_origins
+    assert len(settings.cors_allow_origins) == 6
 
 
-@pytest.mark.parametrize("origin", ["http://localhost:3000", "http://127.0.0.1:5200", "http://evil.example:5174"])
+@pytest.mark.parametrize("origin", ["http://localhost:3000", "http://127.0.0.1:5174", "http://127.0.0.1:5200", "http://evil.example:5174"])
 def test_other_local_ports_and_sites_stay_blocked(client, origin):
     response = client.post("/base-cv/parse", json={"text": "Ad Soyad"}, headers={"Origin": origin})
     assert response.status_code == 403

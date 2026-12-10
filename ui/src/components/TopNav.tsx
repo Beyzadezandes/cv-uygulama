@@ -27,8 +27,11 @@ export function HoverMenu({
   align = 'left',
   active = false,
   title,
+  onTriggerClick,
   children,
 }: {
+  /** Verilirse düğmeye tıklamak menüyü açmak yerine bunu çalıştırır (üzerine gelince önizleme yine açılır). */
+  onTriggerClick?: () => void
   label: ReactNode
   className?: string
   panelClassName?: string
@@ -86,7 +89,12 @@ export function HoverMenu({
         aria-haspopup="true"
         aria-expanded={open}
         title={title}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          if (onTriggerClick) {
+            close()
+            onTriggerClick()
+          } else setOpen((v) => !v)
+        }}
       >
         {label}
       </button>
@@ -219,7 +227,8 @@ export default function TopNav<K extends string>({
             align="right"
             className="shortcut"
             panelClassName="shortcut-panel"
-            title="Seçtiğim ilanlar"
+            title="Seçtiğim ilanlar sayfasını aç"
+            onTriggerClick={onOpenPicked}
             label={
               <>
                 <IconBookmark className="chev-lg" />

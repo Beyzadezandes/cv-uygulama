@@ -6,6 +6,25 @@ import { EmptyState, ScorePill, Spinner } from '../ui'
 import { applyUrlOf, formatDate, ProgressBadge } from './shared'
 
 type Sort = 'score' | 'picked'
+type ExpiryFilter = 'all' | 'active' | 'expired'
+
+const EXPIRY_LABEL = { active: 'Aktif', expired: 'Süresi geçti', stale: 'Süresi geçmiş olabilir' } as const
+
+/** İlanın süre durumu rozeti. */
+export function ExpiryBadge({ job }: { job: JobPostingView }) {
+  const state = job.expiry ?? 'active'
+  if (state === 'active' && !job.expires_at) return null
+  return (
+    <span className={`expiry-badge ${state}`} title={job.expiry_note || undefined}>
+      {state === 'active' ? `Son başvuru ${formatDay(job.expires_at)}` : EXPIRY_LABEL[state]}
+    </span>
+  )
+}
+
+function formatDay(iso: string) {
+  const [y, m, d] = iso.split('-')
+  return y && m && d ? `${d}.${m}.${y}` : iso
+}
 
 interface Props {
   jobs: JobPostingView[]
@@ -20,17 +39,26 @@ interface Props {
 /** 3. sayfa — Seçtiğim ilanlar: yalnızca kullanıcının seçtikleri; buradan CV üretilir. */
 export default function PickedJobs({ jobs, offline, onGenerate, onReview, onPick, onStartReview, viewedIds }: Props) {
   const [sort, setSort] = useSessionState<Sort>('picked.sort', 'score')
+  const [expiryFilter, setExpiryFilter] = useSessionState<ExpiryFilter>('picked.expiry', 'all')
   const [removing, setRemoving] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
+  const allPicked = useMemo(() => jobs.filter((job) => job.pick === 'picked'), [jobs])
+  const expiredCount = allPicked.filter((job) => job.expiry && job.expiry !== 'active').length
   const picked = useMemo(() => {
-    const list = jobs.filter((job) => job.pick === 'picked')
+    const list = allPicked.filter((job) =>
+      expiryFilter === 'all'
+        ? true
+        : expiryFilter === 'active'
+          ? !job.expiry || job.expiry === 'active'
+          : job.expiry === 'expired' || job.expiry === 'stale',
+    )
     return list.sort((a, b) =>
       sort === 'score'
         ? (b.analysis?.match_score ?? -1) - (a.analysis?.match_score ?? -1)
         : b.picked_at.localeCompare(a.picked_at),
     )
-  }, [jobs, sort])
+  }, [allPicked, sort, expiryFilter])
   const withCv = picked.filter((job) => job.application_id).length
 
   const remove = async (jobId: string) => {
@@ -63,10 +91,35 @@ export default function PickedJobs({ jobs, offline, onGenerate, onReview, onPick
         )}
       </div>
 
-      {picked.length > 0 && (
+      {allPicked.length > 0 && (
+        <div className="region-bar">
+          <div className="segmented" role="tablist" aria-label="Süre durumu">
+            {(
+              [
+                ['all', 'Tümü', allPicked.length],
+                ['active', 'Aktif', allPicked.length - expiredCount],
+                ['expired', 'Süresi geçmiş', expiredCount],
+              ] as const
+            ).map(([key, label, count]) => (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={expiryFilter === key}
+                className={expiryFilter === key ? 'on' : ''}
+                onClick={() => setExpiryFilter(key)}
+              >
+                {label} <span className="segmented-count">{count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {allPicked.length > 0 && (
         <div className="picked-summary">
           <span>
-            <strong>{picked.length}</strong> ilan seçildi
+            <strong>{allPicked.length}</strong> ilan seçildi
           </span>
           <span>
             <strong>{withCv}</strong> tanesinin CV’si hazır
@@ -74,12 +127,21 @@ export default function PickedJobs({ jobs, offline, onGenerate, onReview, onPick
           <span>
             <strong>{picked.length - withCv}</strong> tanesi CV bekliyor
           </span>
+          {expiredCount > 0 && (
+            <span className="expired-sum">
+              <strong>{expiredCount}</strong> tanesinin süresi geçmiş olabilir
+            </span>
+          )}
         </div>
       )}
 
       {error && <div className="alert alert-error">{error}</div>}
 
-      {picked.length === 0 ? (
+      {allPicked.length > 0 && picked.length === 0 ? (
+        <div className="card">
+          <EmptyState message="Bu süzgece uyan seçili ilan yok." />
+        </div>
+      ) : picked.length === 0 ? (
         <div className="card">
           <EmptyState message="Henüz ilan seçmediniz. İncele & seç sayfasında beğendiğiniz ilanlarda Seç düğmesine basın.">
             <button className="btn btn-primary" type="button" onClick={onStartReview}>
@@ -92,7 +154,10 @@ export default function PickedJobs({ jobs, offline, onGenerate, onReview, onPick
           {picked.map((job) => {
             const applyUrl = applyUrlOf(job)
             return (
-              <li key={job.id} className={`picked-row${viewedIds?.has(job.id) ? ' is-viewed' : ''}`}>
+              <li
+                key={job.id}
+                className={`picked-row${viewedIds?.has(job.id) ? ' is-viewed' : ''}${job.expiry === 'expired' ? ' is-expired' : ''}`}
+              >
                 <div className="picked-score">
                   {job.analysis ? <ScorePill score={job.analysis.match_score} /> : <span className="small muted">Puan yok</span>}
                 </div>
@@ -107,7 +172,9 @@ export default function PickedJobs({ jobs, offline, onGenerate, onReview, onPick
                   {job.analysis?.fit_summary && <p className="picked-summary-text">{job.analysis.fit_summary}</p>}
                   <div className="row-tight">
                     <ProgressBadge job={job} />
+                    <ExpiryBadge job={job} />
                   </div>
+                  {job.expiry !== 'active' && job.expiry_note && <p className="small expiry-note">{job.expiry_note}</p>}
                 </div>
                 <div className="picked-actions">
                   <button

@@ -1,4 +1,4 @@
-// Kariyerizi mobil uygulaması: giriş → kristal K açılışı → uygulama.
+// Kariyerizin mobil uygulaması: giriş → kristal K açılışı → uygulama.
 import 'package:flutter/material.dart';
 
 import 'api.dart';
@@ -11,20 +11,20 @@ import 'widgets/ui.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(KariyeriziApp(api: Api()));
+  runApp(KariyerizinApp(api: Api()));
 }
 
 enum Phase { loading, signedOut, intro, home }
 
-class KariyeriziApp extends StatefulWidget {
-  const KariyeriziApp({super.key, required this.api});
+class KariyerizinApp extends StatefulWidget {
+  const KariyerizinApp({super.key, required this.api});
   final Api api;
 
   @override
-  State<KariyeriziApp> createState() => _KariyeriziAppState();
+  State<KariyerizinApp> createState() => _KariyerizinAppState();
 }
 
-class _KariyeriziAppState extends State<KariyeriziApp> {
+class _KariyerizinAppState extends State<KariyerizinApp> {
   Phase _phase = Phase.loading;
   User? _user;
 
@@ -85,7 +85,7 @@ class _KariyeriziAppState extends State<KariyeriziApp> {
         ),
     };
     return MaterialApp(
-      title: 'Kariyerizi',
+      title: 'Kariyerizin',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       home: AnimatedSwitcher(

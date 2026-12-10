@@ -1,5 +1,5 @@
 /**
- * Kristal "K" logosunun geometrisi (Kariyerizi logosundan alınmıştır).
+ * Kristal "K" logosunun geometrisi (Kariyerizin logosundan alınmıştır).
  * Koordinatlar logonun 1920×1920 tuvalindeki noktalardır; hem SVG marka işareti
  * hem de açılış animasyonu (canvas) aynı veriyi kullanır.
  */
@@ -256,4 +256,27 @@ export const SHAPE_BOUNDS = (points: readonly Pt[]) => {
   const xs = points.map((p) => p[0])
   const ys = points.map((p) => p[1])
   return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) }
+}
+
+/** "#RRGGBB" rengini saydamlıkla birlikte rgba(...) yapar (cam gövde için). */
+export function rgba(hex: string, alpha: number): string {
+  const v = hex.replace('#', '')
+  const n = parseInt(v.length === 3 ? v.replace(/./g, (c) => c + c) : v, 16)
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha.toFixed(3)})`
+}
+
+/** Saydam cam ayarları: gövde ne kadar görünsün, fasetler ne kadar koyulaşsın. */
+export const GLASS = { body: 0.34, bodyDeep: 0.5, facet: 0.7, rim: 0.92 } as const
+
+/** Fasetin cam üzerindeki tonu: opak kristale göre daha hafif. */
+export function glassTint(shade: number): string[] {
+  return facetTint(shade).map((c) =>
+    c.replace(/rgba\((\d+),(\d+),(\d+),([\d.]+)\)/, (_, r, g, b, a) => `rgba(${r},${g},${b},${(Number(a) * GLASS.facet).toFixed(3)})`),
+  )
+}
+
+/** İçe doğru küçültülmüş kopya: kalın camın iç yüzeyindeki yansıma çizgisi için. */
+export function insetPolygon(points: readonly Pt[], scale = 0.86): Pt[] {
+  const [cx, cy] = centroid(points)
+  return points.map(([x, y]) => [cx + (x - cx) * scale, cy + (y - cy) * scale] as const)
 }

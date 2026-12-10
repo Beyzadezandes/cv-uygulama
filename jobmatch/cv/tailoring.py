@@ -33,31 +33,23 @@ from jobmatch.core.utils import new_id, sha256_hex, token_set, utc_now
 # --------------------------------------------------------------------------- #
 # Promptlar
 # --------------------------------------------------------------------------- #
-TAILORING_SYSTEM_PROMPT = """Sen kıdemli bir ATS (Başvuru Takip Sistemi) yazım uzmanısın ve teknik işe alım danışmanısın.
-Sana verilen REFERANS ANA CV verisine SADIK kalarak, hedef İLAN için ilana özel bir ATS uyumlu özgeçmiş ve kapak yazısı üret.
+TAILORING_SYSTEM_PROMPT = """Sen kıdemli bir işe alım danışmanı ve özgeçmiş yazarısın.
+Sana verilen REFERANS ANA CV'ye SADIK kalarak hedef İLAN için kısa ve etkili metinler yaz.
+Özgeçmişin deneyim, proje ve eğitim bölümleri Ana CV'den otomatik derlenir; sen yalnızca aşağıdaki alanları yaz.
 
 MUTLAK KURALLAR:
-- Eğitim, mezuniyet tarihi, unvan, proje, staj/iş deneyimi, sertifika veya teknik yetkinlik UYDURMA, ABARTMA veya DEĞİŞTİRME.
-- Yalnızca Referans Ana CV'de BULUNAN deneyim, proje ve becerileri kullan.
-- İlanda istenip Ana CV'de OLMAYAN becerileri CV metnine YAZMA; gap_skills listesinde bildir.
-- Bölüm bütünlüğünü koru: başlıklar, tarihler ve deneyim sıralaması anlamlı olsun.
-- Metin düz, ATS ayrıştırıcılarına uygun olsun; tablo, grafik, emoji ve süslü karakter kullanma.
-- Her vurgunun dayanağını `grounding_notes` içinde Ana CV bölümüyle belirt.
+- Eğitim, tarih, unvan, proje, deneyim, sertifika veya yetkinlik UYDURMA, ABARTMA, DEĞİŞTİRME.
+- Yalnızca Ana CV'de BULUNAN deneyim ve becerileri kullan.
+- İlanda istenip Ana CV'de OLMAYAN becerileri metne YAZMA; yalnızca gap_skills listesinde bildir.
+- Sade, profesyonel Türkçe; emoji ve süslü karakter kullanma.
 
-Çıktıyı yalnızca geçerli bir JSON nesnesi olarak döndür:
+Yalnızca geçerli bir JSON nesnesi döndür:
 {
-  "tailored_cv_text": "ATS uyumlu düz metin özgeçmiş",
-  "cover_letter": "profesyonel kapak yazısı",
-  "headline": "tek satırlık başlık",
-  "summary": "3-4 cümlelik özet",
-  "experience_order": ["exp_1", "..."],
-  "projects_order": ["prj_1", "..."],
-  "skills_order": ["Python", "..."],
-  "grounding_notes": [
-    {"claim": "...", "source_section": "experience|projects|skills|summary|education|certifications|languages|activities|cover_letter",
-     "source_ref": "...", "source_excerpt": "...", "method": "verbatim|reordered|rephrased|derived_from_base_cv"}
-  ],
-  "gap_skills": ["..."]
+  "headline": "tek satırlık başlık (ör. Unvan | 3 temel yetkinlik)",
+  "summary": "ilana göre 3-4 cümlelik özet",
+  "cover_letter": "150-220 kelimelik profesyonel kapak yazısı",
+  "skills_order": ["ilana en uygun Ana CV yetkinlikleri önce"],
+  "gap_skills": ["ilanda istenip Ana CV'de olmayanlar"]
 }"""
 
 TAILORING_USER_TEMPLATE = """REFERANS ANA CV
@@ -66,10 +58,13 @@ TAILORING_USER_TEMPLATE = """REFERANS ANA CV
 HEDEF İLAN
 {job}
 
-CROWDAI ANALİZİ
+EŞLEŞME ÖZETİ
 {analysis}
 
-Ana CV'deki gerçeklere sadık kalarak ilana özel ATS uyumlu özgeçmiş ve kapak yazısı üret."""
+Ana CV'deki gerçeklere sadık kalarak bu ilana özel başlık, özet ve kapak yazısını yaz."""
+
+#: İlan metni çok uzunsa modele gönderilen kısım kısaltılır (hız; ilanın özü ilk bölümdedir).
+_JOB_TEXT_LIMIT = 3500
 
 _VALID_METHODS = {"verbatim", "reordered", "rephrased", "derived_from_base_cv"}
 _VALID_SECTIONS = {
@@ -481,19 +476,30 @@ def _crowdai_tailor(
 ) -> Tuple[TailoredCVStructured, str, List[GroundingNote], List[str]]:
     from jobmatch.cv.analyzer import base_cv_text, job_text
 
-    payload = analysis.model_dump() if analysis else {}
-    user_prompt = TAILORING_USER_TEMPLATE.format(
-        base_cv=base_cv_text(cv), job=job_text(job), analysis=payload
+    payload = (
+        {
+            "uyum_puani": analysis.match_score,
+            "eslesen_yetkinlikler": list(analysis.matched_skills)[:15],
+            "eksik_yetkinlikler": list(analysis.gap_skills)[:15],
+        }
+        if analysis
+        else {}
     )
-    response = client.chat_json(TAILORING_SYSTEM_PROMPT, user_prompt, max_tokens=2600)
+    job_body = job_text(job)
+    if len(job_body) > _JOB_TEXT_LIMIT:
+        job_body = job_body[:_JOB_TEXT_LIMIT] + " …"
+    user_prompt = TAILORING_USER_TEMPLATE.format(base_cv=base_cv_text(cv), job=job_body, analysis=payload)
+    # Model yalnızca kısa alanları yazar; CV gövdesi Ana CV'den derlenir (çok daha hızlı).
+    response = client.chat_json(TAILORING_SYSTEM_PROMPT, user_prompt, max_tokens=1100)
     data = response.data
 
-    cv_text = str(data.get("tailored_cv_text") or "")
     cover_letter = str(data.get("cover_letter") or "")
-    if not cv_text:
-        raise CrowdAIError("Dil modeli boş CV metni döndürdü.")
+    summary = str(data.get("summary") or "")
+    headline = str(data.get("headline") or "")
+    if not (summary or cover_letter):
+        raise CrowdAIError("Dil modeli boş metin döndürdü.")
 
-    integrity = _integrity_check(cv_text + "\n" + cover_letter, cv)
+    integrity = _integrity_check("\n".join([headline, summary, cover_letter]), cv)
     dropped: List[str] = list(integrity.dropped_claims)
     if dropped:
         raise CrowdAIError(
@@ -521,6 +527,8 @@ def _crowdai_tailor(
         activities=list(cv.activities),
     )
     grounding = _parse_grounding(data.get("grounding_notes")) or _grounding_from_base(cv, structured, job)
+    if not cover_letter:
+        cover_letter = _cover_letter(cv, job, analysis)
     gap_skills = [str(g) for g in (data.get("gap_skills") or [])] if isinstance(data.get("gap_skills"), list) else []
     return structured, cover_letter, grounding, gap_skills
 

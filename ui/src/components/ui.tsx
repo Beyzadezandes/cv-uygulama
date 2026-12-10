@@ -1,3 +1,4 @@
+import { MASCOT_FOR_ALERT, MASCOTS_ENABLED, Mascot } from './Mascot'
 import type { ReactNode } from 'react'
 
 export function Card({
@@ -92,20 +93,32 @@ export function Field({
 export function Alert({
   kind = 'info',
   children,
+  mascot = true,
 }: {
   kind?: 'info' | 'error' | 'success' | 'warning'
   children: ReactNode
+  /** Uyarının yanında karakter gösterilsin mi (hata/uyarı: Döngü, başarı: Azim, bilgi: Acaba). */
+  mascot?: boolean
 }) {
-  return <div className={`alert alert-${kind}`}>{children}</div>
+  if (!mascot || !MASCOTS_ENABLED) return <div className={`alert alert-${kind}`}>{children}</div>
+  return (
+    <div className={`alert alert-${kind} alert-with-mascot`}>
+      <Mascot name={MASCOT_FOR_ALERT[kind]} size={34} className="alert-mascot" />
+      <div className="alert-content">{children}</div>
+    </div>
+  )
 }
 
 export function EmptyState({ message, children }: { message: string; children?: ReactNode }) {
   return (
-    <div className={`card-body ${children ? 'empty-state' : ''}`}>
-      <p className="muted small" style={{ margin: 0 }}>
-        {message}
-      </p>
-      {children && <div className="row-tight">{children}</div>}
+    <div className={`card-body ${children ? 'empty-state' : ''} ${MASCOTS_ENABLED ? 'with-mascot' : ''}`}>
+      <Mascot name="acaba" size={56} className="empty-mascot" />
+      <div className="empty-content">
+        <p className="muted small" style={{ margin: 0 }}>
+          {message}
+        </p>
+        {children && <div className="row-tight">{children}</div>}
+      </div>
     </div>
   )
 }

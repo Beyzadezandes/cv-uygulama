@@ -144,6 +144,18 @@ class JobPosting(BaseModel):
     last_seen_at: str = ""
     #: İlan içeriği (başlık/açıklama/konum...) en son ne zaman değişti.
     updated_at: str = ""
+    #: Son başvuru tarihi (YYYY-AA-GG); kaynak veya ilan metni vermiyorsa boş.
+    expires_at: str = ""
+    #: "Türkçeye çevir" ile üretilen çeviri (bir kez çevrilir, saklanır).
+    title_tr: str = ""
+    description_tr: str = ""
+
+
+class JobTranslation(BaseModel):
+    title: str
+    description: str
+    #: Daha önce çevrilip saklanmış mı (anında döner).
+    cached: bool = False
 
 
 class ApplyLink(BaseModel):
@@ -593,6 +605,9 @@ class JobPostingView(JobPosting):
     selection: Optional[SelectionSummary] = None
     #: Kullanıcının kendi kararı: "" (incelenmedi) | "picked" (seçtim) | "passed" (geçtim).
     pick: str = ""
+    #: "active" | "expired" (son başvuru geçti) | "stale" (süresi geçmiş olabilir).
+    expiry: str = "active"
+    expiry_note: str = ""
     picked_at: str = ""
 
 
