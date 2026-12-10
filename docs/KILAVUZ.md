@@ -148,16 +148,18 @@ yalnızca geliştiriciler açar.
 - Diğer yöneticiler başvuruları görebilir ama onaylayamaz. Yönetici yetkisi veremez ve sahibin
   hesabına dokunamaz.
 
-**Yönetici modu.** Yönetim alanına (Yönetim Paneli, Proxy & Kaynaklar) girmek için geliştirici
-rolü yetmez; parolanın yeniden girilmesi gerekir:
+**Yönetici modu.** Yönetim alanına (Yönetim Paneli, Proxy & Kaynaklar) yalnızca yönetici modunda
+girilir. Parola, yönetici hesabının kendi parolasıdır ve bir kez sorulur:
 
-- Yönetici girişi kullanıcı ekranından ayrıdır ve yalnızca kendi adresinden açılır:
-  `…/#/yonetim`. Kullanıcı giriş ekranında yönetici bağlantısı görünmez. Bu adresten giriş
-  doğrudan yönetici modunu açar; normal kullanıcılar bu girişi kullanamaz.
-- Normal girişle açılmış bir oturumda Yönetici menüsüne tıklayınca parola tekrar sorulur.
-- Yönetici modunda arayüz turuncu-kırmızı renge geçer ve üstte kalan süre gösterilir.
-- 30 dakika işlem yapılmazsa mod kendiliğinden kapanır. **Yönetici modundan çık** düğmesiyle de
-  hemen kapatılabilir.
+- Yönetici girişi kullanıcı girişinden ayrı bir ekrandır (`…/#/yonetim`). Kullanıcı giriş
+  kartının altındaki ayrı **Yönetici girişi** düğmesiyle ya da bu adresle açılır; ekran
+  turuncu yönetici renklerine geçer. Normal kullanıcılar bu girişi kullanamaz.
+- Yönetici hesabı parolasıyla giriş yaptığında (hangi giriş ekranından olursa olsun) yönetici
+  modu kendiliğinden açılır; Yönetim Paneli'nde parola ikinci kez sorulmaz.
+- Parola yalnızca Google/LinkedIn ile açılmış oturumlarda ya da yönetici modundan çıkıldıktan
+  sonra bir kez daha sorulur.
+- Yönetici modu oturum boyunca (en çok 7 gün) açık kalır; hareketsizlik zaman aşımı yoktur.
+  Çıkış yapınca ya da **Yönetici modundan çık** düğmesiyle kapanır.
 
 **Bildirimler.** Geliştiriciler üst çubuktaki zil simgesinden sistem olaylarını anında görür:
 
@@ -211,7 +213,7 @@ hazır ATS PDF sayısı) gerçek verinizden hesaplanır ve tıklanınca ilgili e
 | Üretilen CV'ler | **CV & Kapak Yazısı** | İlana özel CV ve kapak yazısı üretimi ve düzenlemesi |
 | Üretilen CV'ler | **Üretilen CV'lerim** | İlana özel CV'lerin PDF'i: oluşturma, önizleme, indirme, yeniden üretme, silme |
 | Üretilen CV'ler | **Onay ve Başvuru** | İnsan onayı ve ilanın kendi bağlantısından başvuru |
-| Otomasyon | **Otomasyon** | Otomatik toplama zamanlayıcısı, AI seçim, günlük e-posta özeti, gelen kutusu |
+| Ayarlar (profil menüsü) | **Ayarlar** | Otomatik toplama zamanlayıcısı, AI seçim, günlük e-posta özeti, gelen kutusu. İlan seç ekranı ilk açılışta "E-posta ile bildirim almak ister misiniz?" diye bir kez sorar ve buraya yönlendirir |
 | Yönetici | **Yönetim Paneli**, **Proxy & Kaynaklar** | Yalnızca yöneticiler |
 
 Sağ üstte:
@@ -232,7 +234,7 @@ kararlar korunur, hiçbir işlem geri alınmaz.
    `AUTO_COLLECT_INTERVAL_MINUTES` dakikada (varsayılan 15) tekrarlar. Arama terimleri CV'nizdeki
    son unvan ve ilk iki beceriden türetilir; `AUTO_COLLECT_QUERY` terimleri bunlara eklenir.
 3. Her tur: çek → tekilleştir → analiz et → **seçildi / inceleme / elendi**. Sonuçları
-   **Genel Bakış**, **İlanlar** ve **Otomasyon** ekranlarında görürsünüz.
+   **Genel Bakış**, **İlanlar** ve **Ayarlar** ekranlarında görürsünüz.
 4. **İlanlar › İncele & seç** ekranında ilanları okuyup beğendiklerinizi seçin. Seçtiğiniz ilan için
    **CV & Kapak Yazısı** ekranında ilana özel CV ve ön yazı üretin;
    Ana CV değişmez.
@@ -712,7 +714,7 @@ Yerel model bir CV'yi bulut servislerinden yavaş yazar; bu yüzden yerel adresl
 
 ## E-posta gelen kutusu (IMAP)
 
-Üst menüde **Otomasyon › E-posta (IMAP)** ekranından kendi e-posta hesabınızı bağlarsınız.
+Profil menüsündeki **Ayarlar › E-posta gelen kutusu (IMAP)** sekmesinden kendi e-posta hesabınızı bağlarsınız.
 Bağlantı salt okunurdur ve her kullanıcı yalnızca kendi kutusunu görür. Uygulama iki iş yapar:
 
 1. **Başvuru yanıtları:** İşverenden gelen e-postaları başvurularınızla eşleştirir. Eşleştirmede

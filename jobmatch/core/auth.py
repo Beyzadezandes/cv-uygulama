@@ -26,8 +26,9 @@ ROLES = (ROLE_ADMIN, ROLE_USER)
 
 SESSION_COOKIE = "jm_session"
 SESSION_DAYS = 7
-#: Yönetici modu (Yönetim Paneli girişi) bu kadar dakika işlem yapılmazsa kapanır.
-ADMIN_MODE_MINUTES = 30
+#: Yönetici modu, hesap parolasıyla bir kez açılınca oturum boyunca sürer (çıkış ya da
+#: "Yönetici modundan çık" ile kapanır); arada parola yeniden sorulmaz.
+ADMIN_MODE_MINUTES = SESSION_DAYS * 24 * 60
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 256
 
@@ -283,8 +284,9 @@ def _require_password_set(full: Optional[Dict[str, Any]]) -> None:
 def enter_admin_mode(storage: Storage, user: Dict[str, Any], password: str) -> Dict[str, Any]:
     """Yönetim alanına giriş: geliştirici rolü + parolanın yeniden doğrulanması gerekir.
 
-    Oturum açık bırakılmış bir bilgisayarda başkası Yönetim Paneline giremesin diye
-    parola tekrar sorulur; yönetici modu işlem yapılmadığında kendiliğinden kapanır.
+    Parola, yönetici hesabının kendi parolasıdır. Parolayla girişte yönetici modu kendiliğinden
+    açılır ve oturum boyunca sürer; yalnızca parolasız (Google/LinkedIn) oturumlarda ya da
+    yönetici modundan çıkıldıktan sonra bir kez sorulur.
     """
     if user.get("role") != ROLE_ADMIN:
         raise AuthError("Bu hesap geliştirici (admin) değil; yönetim alanına giremez.", 403)

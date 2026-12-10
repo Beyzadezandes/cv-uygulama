@@ -118,7 +118,7 @@ export default function Inbox({ onJobsChanged }: { onJobsChanged?: () => void })
     <div className="stack">
       <div className="page-head">
         <div>
-          <div className="page-kicker">Otomasyon · E-posta</div>
+          <div className="page-kicker">Ayarlar · E-posta</div>
           <h1 className="page-title">Gelen kutusu (IMAP)</h1>
           <p className="page-desc">
             E-posta hesabınızı salt okunur bağlayın: işverenlerden gelen yanıtlar başvurularınızla eşleşir, kariyer

@@ -79,7 +79,7 @@ Geliştirme sırasında arayüzü ayrıca çalıştırmak için:
 cd ui; npm run dev          # arayüz → http://localhost:5173
 ```
 
-- **Yönetici girişi** kullanıcı ekranından ayrıdır: `http://127.0.0.1:8000/#/yonetim`
+- **Yönetici girişi** kullanıcı girişinden ayrı bir ekrandır: giriş kartının altındaki **Yönetici girişi** düğmesi ya da `http://127.0.0.1:8000/#/yonetim`
 - **Yerel dil modeli:** [Ollama](https://ollama.com) kurun, `ollama pull qwen2.5:3b` çalıştırın;
   `.env` içine `LLM_BASE_URL=http://localhost:11434/v1` ve `LLM_MODEL=qwen2.5:3b` yazın.
   Model bilgisayarınızda çalışır, CV'niz dışarı gönderilmez.

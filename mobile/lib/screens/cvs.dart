@@ -182,8 +182,15 @@ class _TailorScreenState extends State<TailorScreen> {
         setState(() => _error = cv.error.isNotEmpty ? cv.error : 'PDF oluşturulamadı.');
         return;
       }
-      await downloadAndOpenPdf(widget.api, cv);
       if (mounted) setState(() => _pdfReady = true);
+      if (mounted) {
+        await showConfirmedDialog(
+          context,
+          message: '“${widget.job.title}” ilanına özel CV, PDF olarak kaydedildi. '
+              'CV’lerim sekmesinden yeniden açabilirsiniz.',
+        );
+      }
+      await downloadAndOpenPdf(widget.api, cv);
       if (mounted) {
         setState(() => _note = 'PDF telefonunuza kaydedildi ve açıldı; “CV’lerim” sekmesinden yeniden açabilirsiniz. '
             'Başvuru sizin onayınız olmadan gönderilmez.');

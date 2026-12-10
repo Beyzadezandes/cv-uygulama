@@ -1,5 +1,7 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '../services/api'
+import { IconCheck } from './icons'
 import { Alert, Badge, Card, Field } from './ui'
 import type { ActivityItem, BaseCV } from '../types'
 
@@ -17,6 +19,8 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
   const [rawMode, setRawMode] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [uploadedName, setUploadedName] = useState<string | null>(null)
+  /** Kayıt onay penceresi: kaydedilen Ana CV'nin kısa özeti. */
+  const [savedCv, setSavedCv] = useState<BaseCV | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
   const activities = draft.activities ?? []
@@ -46,6 +50,7 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
       onChange(saved)
       setDraft(saved)
       setMessage('Referans Ana CV kaydedildi. Yeni içerikler bu kayda göre üretilecek.')
+      setSavedCv(saved)
       await onSaved()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Kaydedilemedi.')
@@ -500,6 +505,63 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
           </div>
         </Card>
       </div>
+      {savedCv && <SavedModal cv={savedCv} onClose={() => setSavedCv(null)} />}
     </div>
   )
 }
+
+/** "Onaylandı" penceresi: Ana CV kaydı başarıyla tamamlandığında gösterilir. */
+function SavedModal({ cv, onClose }: { cv: BaseCV; onClose: () => void }) {
+  const okRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    okRef.current?.focus()
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' || event.key === 'Enter') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  const facts = [
+    ['Deneyim', cv.experience.length],
+    ['Proje', cv.projects.length],
+    ['Yetkinlik', cv.skills.length],
+    ['Eğitim', cv.education.length],
+  ] as const
+  return createPortal(
+    <div className="saved-modal-backdrop" onClick={onClose}>
+      <div
+        className="saved-modal"
+        role="alertdialog"
+        aria-modal="true"
+        aria-labelledby="saved-modal-title"
+        aria-describedby="saved-modal-desc"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <span className="saved-modal-check" aria-hidden="true">
+          <IconCheck />
+        </span>
+        <h2 id="saved-modal-title" className="saved-modal-title">
+          Onaylandı
+        </h2>
+        <p id="saved-modal-desc" className="saved-modal-desc">
+          {cv.full_name ? <strong>{cv.full_name}</strong> : 'Referans Ana CV'}
+          {cv.full_name ? ' adına Referans Ana CV kaydedildi.' : ' kaydedildi.'} İlana özel CV’ler artık bu kayda göre
+          üretilecek.
+        </p>
+        <dl className="saved-modal-facts">
+          {facts.map(([label, count]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{count}</dd>
+            </div>
+          ))}
+        </dl>
+        <button ref={okRef} className="btn btn-primary saved-modal-ok" type="button" onClick={onClose}>
+          Tamam
+        </button>
+      </div>
+    </div>,
+    document.body,
+  )
+}
+

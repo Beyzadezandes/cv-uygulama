@@ -5337,3 +5337,223 @@ body.review-focus .quiz-card {
   border-radius: 50%;
   background: var(--success, #22a06b);
 }
+
+/* ------------------------------------------------------------------ Ana CV kaydı: "Onaylandı" penceresi */
+.saved-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(26, 33, 48, 0.45);
+  animation: peek-fade 0.2s ease-out both;
+}
+.saved-modal {
+  width: min(400px, 100%);
+  padding: 28px 26px 22px;
+  border-radius: 20px;
+  background: var(--surface, #fff);
+  color: var(--text);
+  text-align: center;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.25);
+  animation: saved-pop 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+.saved-modal-check {
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: rgba(46, 158, 110, 0.14);
+  color: #2e9e6e;
+}
+.saved-modal-check svg {
+  width: 28px;
+  height: 28px;
+}
+.saved-modal-title {
+  margin: 14px 0 6px;
+  font-size: 22px;
+}
+.saved-modal-desc {
+  margin: 0 0 16px;
+  color: var(--muted, #5b6474);
+  line-height: 1.5;
+}
+.saved-modal-facts {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin: 0 0 20px;
+}
+.saved-modal-facts div {
+  padding: 8px 4px;
+  border-radius: 12px;
+  background: rgba(98, 181, 184, 0.1);
+}
+.saved-modal-facts dt {
+  font-size: 11.5px;
+  color: var(--muted, #5b6474);
+}
+.saved-modal-facts dd {
+  margin: 2px 0 0;
+  font-size: 18px;
+  font-weight: 700;
+}
+.saved-modal-ok {
+  width: 100%;
+}
+@keyframes saved-pop {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .saved-modal,
+  .saved-modal-backdrop {
+    animation: none;
+  }
+}
+
+/* ------------------------------------------------------------------ Yönetim Paneli: tıklanabilir özet kartları */
+.stat-link {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+}
+.stat-link:hover {
+  border-color: var(--accent, #62b5b8);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 34px rgba(26, 33, 48, 0.1);
+}
+.stat-link:focus-visible {
+  outline: 2px solid var(--accent, #62b5b8);
+  outline-offset: 2px;
+}
+.stat-more {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--muted, #5b6474);
+  opacity: 0.55;
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.stat-more svg {
+  width: 14px;
+  height: 14px;
+}
+.stat-link:hover .stat-more,
+.stat-link:focus-visible .stat-more {
+  opacity: 1;
+  transform: translateX(2px);
+  color: var(--accent-strong, #2f8a8d);
+}
+.admin-back {
+  margin: 0 0 8px -8px;
+}
+.share-bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(98, 181, 184, 0.12);
+  overflow: hidden;
+}
+.share-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: #62b5b8;
+}
+
+/* ------------------------------------------------------------------ Giriş ekranı: ayrı yönetici girişi */
+.auth-admin-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border-strong, rgba(26, 33, 48, 0.18));
+}
+.auth-admin-label {
+  font-size: 13px;
+  color: var(--muted, #5b6474);
+}
+.auth-admin-btn {
+  border-color: rgba(229, 147, 121, 0.55);
+  color: #b4573a;
+}
+.auth-admin-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.auth-admin-btn:hover {
+  background: rgba(229, 147, 121, 0.12);
+  border-color: #e59379;
+}
+
+/* ------------------------------------------------------------------ Onay: gönderim önizlemesi sabit */
+@media (min-width: 1101px) {
+  .approval-preview-pin {
+    position: sticky;
+    /* üst menü + yapışık adım çubuğunun altında durur */
+    top: calc(var(--topnav-h, 64px) + 150px);
+    max-height: calc(100vh - var(--topnav-h, 64px) - 166px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-radius: 18px;
+  }
+}
+
+/* ------------------------------------------------------------------ Ayarlar ve e-posta bildirimi önerisi */
+.settings-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.settings-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.settings-icon {
+  width: 22px;
+  height: 22px;
+}
+.settings-tabs {
+  margin: 0;
+}
+.email-prompt-icon {
+  background: rgba(98, 181, 184, 0.16);
+  color: #2f8a8d;
+}
+.email-prompt-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.digest-anchor {
+  scroll-margin-top: calc(var(--topnav-h, 64px) + 24px);
+}
+.digest-anchor.flash > .card {
+  animation: digest-flash 1.6s ease-out 1;
+}
+@keyframes digest-flash {
+  0%,
+  40% {
+    box-shadow: 0 0 0 3px rgba(98, 181, 184, 0.55);
+  }
+}

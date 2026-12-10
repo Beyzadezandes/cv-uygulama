@@ -20,7 +20,7 @@ function formatLocal(iso: string): string {
   return match ? `${match[3]}.${match[2]}.${match[1]} ${match[4]}:${match[5]}` : '—'
 }
 
-export default function EmailDigest({ offline }: { offline?: boolean }) {
+export default function EmailDigest({ offline, defaultRecipient = '' }: { offline?: boolean; defaultRecipient?: string }) {
   const [status, setStatus] = useState<EmailDigestStatus | null>(null)
   const [draft, setDraft] = useState<EmailDigestConfig>(DEFAULT_CONFIG)
   const [timesText, setTimesText] = useState('09:00')
@@ -31,7 +31,8 @@ export default function EmailDigest({ offline }: { offline?: boolean }) {
 
   const apply = (next: EmailDigestStatus) => {
     setStatus(next)
-    setDraft(next.config)
+    // Alıcı boşsa hesabın kendi e-postası önerilir; kaydedilene kadar hiçbir şey gönderilmez.
+    setDraft(next.config.recipient ? next.config : { ...next.config, recipient: defaultRecipient })
     setTimesText(next.config.send_times.join(', '))
   }
 

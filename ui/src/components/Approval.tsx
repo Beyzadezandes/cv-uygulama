@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../services/api'
-import { ScrollFocus } from './ScrollFocus'
 import {
   Alert,
   Badge,
@@ -268,8 +267,8 @@ export default function Approval({
           </Card>
         </div>
 
-        <div className="stack">
-          <ScrollFocus maxScale={1.25} label="Gönderim önizlemesi inceleme alanı">
+        {/* Gönderim önizlemesi sabit: kaydırınca büyümez/kaymaz, geniş ekranda görünür kalır. */}
+        <div className="stack approval-preview-pin">
           <Card
             title="Gönderim önizlemesi"
             subtitle={application ? `${application.tailored_cv_text.length} karakter CV` : 'Başvuru yok'}
@@ -299,7 +298,6 @@ export default function Approval({
               <EmptyState message="Önizleme için başvuru seçin." />
             )}
           </Card>
-          </ScrollFocus>
 
           <Card title="Aktarım logları" subtitle={`${logs.length} kayıt`} bodyless>
             {logs.length === 0 ? (

@@ -6,6 +6,7 @@ import { Wordmark } from './brand/CrystalK'
 import IntroCanvas from './intro/IntroCanvas'
 import { markIntroOnSignIn } from './intro/Welcome'
 import { Alert, Spinner } from './ui'
+import { IconShield } from './icons'
 
 /** Google ve LinkedIn her zaman gösterilir; sunucuda anahtarı olmayan sağlayıcı pasif görünür. */
 const ALL_PROVIDERS = [
@@ -55,7 +56,7 @@ function rememberAccount() {
   }
 }
 
-/** Yönetici girişi ayrı adreste açılır: …/#/yonetim. Kullanıcı ekranında bağlantısı yoktur. */
+/** Yönetici girişi ayrı ekrandır: …/#/yonetim. Kullanıcı ekranının altındaki ayrı düğmeyle açılır. */
 export const ADMIN_LOGIN_HASH = '#/yonetim'
 const atAdminAddress = () => window.location.hash.startsWith(ADMIN_LOGIN_HASH)
 
@@ -117,6 +118,11 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
   }, [])
+
+  const openAdminLogin = () => {
+    window.location.hash = ADMIN_LOGIN_HASH
+    switchMode('admin')
+  }
 
   const leaveAdminAddress = () => {
     window.location.hash = '#/'
@@ -201,7 +207,7 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
     admin: 'Yönetici hesabınızla girin; doğrudan Yönetim Paneli açılır.',
     apply: setupRequired
       ? 'Henüz uygulama sahibi yok. Uygulamanın çalıştığı bilgisayarın terminalinde gösterilen kurulum kodunu girin; bu hesap uygulamanın sahibi olur.'
-      : 'Başvurunuz uygulama sahibine iletilir. Onaylandığında Yönetici girişi ile girebilirsiniz.',
+      : 'Başvurunuz uygulama sahibinin Yönetim Paneli’ne onay için düşer. Onaylandığında burada kullandığınız e-posta ve parolayla Yönetici girişinden girersiniz.',
   }
   const submitLabels: Record<Mode, string> = {
     login: 'Giriş yap',
@@ -336,7 +342,9 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
             />
           </label>
           <label className="field">
-            <span className="field-label">Parola</span>
+            <span className="field-label">
+              {mode === 'apply' && newAccount ? 'Parola (kendiniz belirleyin)' : 'Parola'}
+            </span>
             <input
               className="input"
               type="password"
@@ -346,7 +354,13 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
               autoComplete={confirmsPassword ? 'new-password' : 'current-password'}
               onChange={(e) => setPassword(e.target.value)}
             />
-            {confirmsPassword && <span className="small muted">En az 8 karakter.</span>}
+            {confirmsPassword && (
+              <span className="small muted">
+                {mode === 'apply' && newAccount
+                  ? 'En az 8 karakter. Onaydan sonra yönetici girişi bu parolayla yapılır.'
+                  : 'En az 8 karakter.'}
+              </span>
+            )}
           </label>
           {confirmsPassword && (
             <label className="field">
@@ -416,12 +430,21 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
           )}
         </div>
 
+        {!isAdminZone && (
+          <div className="auth-admin-entry">
+            <span className="auth-admin-label">Yönetici misiniz?</span>
+            <button className="btn btn-sm auth-admin-btn" type="button" onClick={openAdminLogin}>
+              <IconShield /> Yönetici girişi
+            </button>
+          </div>
+        )}
+
         {!registrationOpen && (
           <p className="small muted auth-foot">Yeni kayıtlar kapalı. Hesap için bir geliştiriciyle iletişime geçin.</p>
         )}
         {setupRequired && mode !== 'apply' && (
           <p className="small muted auth-foot">
-            Henüz yönetici yok. İlk yönetici, yönetici adresindeki (<span className="mono">{ADMIN_LOGIN_HASH}</span>) “İlk
+            Henüz yönetici yok. İlk yönetici, <strong>Yönetici girişi</strong> ekranındaki “İlk
             yöneticiyi kurulum koduyla belirle” bölümüne
             sunucu terminalindeki kurulum kodunu girerek onaylanır.
           </p>

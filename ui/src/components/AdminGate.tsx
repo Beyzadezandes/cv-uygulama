@@ -35,12 +35,12 @@ export default function AdminGate({ user, onEntered }: { user: User; onEntered: 
           <div>
             <h1 className="auth-title">Yönetici girişi</h1>
             <p className="small muted" style={{ margin: 0 }}>
-              Yönetim alanı için parolanızı yeniden girin.
+              Yönetim alanı için yönetici hesabınızın parolasını girin.
             </p>
           </div>
         </div>
         <p className="small muted" style={{ margin: 0 }}>
-          {user.email} hesabıyla oturum açıksınız. Yönetici modu 30 dakika işlem yapılmazsa kendiliğinden kapanır.
+          {user.email} hesabıyla oturum açıksınız. Parolayı bir kez girmeniz yeterli; yönetici modu çıkış yapana kadar açık kalır.
         </p>
         {error && <Alert kind="error">{error}</Alert>}
         <form className="stack" onSubmit={submit} style={{ gap: 12 }}>

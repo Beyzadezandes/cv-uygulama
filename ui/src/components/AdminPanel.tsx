@@ -10,7 +10,7 @@ import type {
   UserActivityEvent,
 } from '../types'
 import { Alert, Badge, Card, CHANNEL_LABELS, DELIVERY_LABELS, EmptyState, Spinner } from './ui'
-import { IconAlert, IconDatabase, IconRefresh, IconShield, IconTrash } from './icons'
+import { IconAlert, IconChevronLeft, IconChevronRight, IconDatabase, IconRefresh, IconShield, IconTrash } from './icons'
 
 const TABLE_LABELS: Record<string, string> = {
   job_postings: 'İlanlar',
@@ -24,6 +24,21 @@ const TABLE_LABELS: Record<string, string> = {
   users: 'Kullanıcı hesapları',
   sessions: 'Açık oturumlar',
   app_settings: 'Uygulama ayarları',
+}
+
+type AdminDetail = 'sistem' | 'veritabani' | 'kayitlar' | 'guvenlik'
+
+const DETAILS: Record<AdminDetail, { title: string; desc: string }> = {
+  sistem: { title: 'Sistem', desc: 'Çalışma süresi, sürüm, yapılandırma ve son ilan çekimleri.' },
+  veritabani: { title: 'Veritabanı', desc: 'Veritabanı dosyasının boyutu, yedekler ve bakım işlemleri.' },
+  kayitlar: { title: 'Toplam kayıt', desc: 'Veritabanındaki kayıtların tablolara göre dağılımı ve dosya klasörleri.' },
+  guvenlik: { title: 'Güvenlik', desc: 'Yapılandırmanın güvenlik denetimleri ve erişim izinleri.' },
+}
+
+function readDetail(): AdminDetail | null {
+  const match = window.location.hash.match(/^#\/admin\/([a-z]+)/)
+  const key = match?.[1]
+  return key && key in DETAILS ? (key as AdminDetail) : null
 }
 
 const ACTIVITY_LABELS: Record<UserActivityEvent['kind'], string> = {
@@ -146,7 +161,7 @@ export default function AdminPanel({
       await api.decideAdminRequest(item.id, approve)
       return {
         message: approve
-          ? `${item.email} artık yönetici. yönetici adresinden (/#/yonetim) Yönetim Paneli’ne girebilir.`
+          ? `${item.email} artık yönetici. Giriş ekranındaki Yönetici girişi ile Yönetim Paneli’ne girebilir.`
           : `${item.email} başvurusu reddedildi.`,
       }
     })
@@ -196,6 +211,24 @@ export default function AdminPanel({
     if (ok) void run(`delete-${target.id}`, () => api.adminDeleteUser(target.id))
   }
 
+  // Özet kartları kendi ayrıntı sayfasını açar: #/admin/kayitlar gibi; Geri tuşu panele döner.
+  const [detail, setDetail] = useState<AdminDetail | null>(readDetail)
+  useEffect(() => {
+    const onPop = () => setDetail(readDetail())
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  const openDetail = (key: AdminDetail) => {
+    window.history.pushState({ kz: 'app' }, '', `#/admin/${key}`)
+    setDetail(key)
+    window.scrollTo({ top: 0 })
+  }
+  const closeDetail = () => {
+    window.history.pushState({ kz: 'app' }, '', '#/admin')
+    setDetail(null)
+    window.scrollTo({ top: 0 })
+  }
+
   const totals = useMemo(() => {
     if (!data) return { records: 0, warnings: 0 }
     return {
@@ -224,6 +257,303 @@ export default function AdminPanel({
     return <Alert kind={offline ? 'warning' : 'error'}>{error ?? 'Yönetim paneli için backend bağlantısı gerekiyor.'}</Alert>
   }
 
+  const securityCard = (
+        <Card title="Güvenlik denetimleri" subtitle="Yapılandırmanın anlık değerlendirmesi">
+          <ul className="admin-checks">
+            {data.checks.map((check) => (
+              <li key={check.key} className={`admin-check admin-check-${check.level}`}>
+                <div className="row" style={{ justifyContent: 'space-between' }}>
+                  <strong>{check.label}</strong>
+                  <Badge tone={CHECK_TONE[check.level]}>{CHECK_LABEL[check.level]}</Badge>
+                </div>
+                {check.detail && <p className="small muted admin-check-detail">{check.detail}</p>}
+              </li>
+            ))}
+          </ul>
+          <div className="divider" />
+          <div className="section-title">Erişim izinleri</div>
+          <dl className="kv">
+            <dt>Ana makineler</dt>
+            <dd className="row-tight">
+              {data.allowed_hosts.map((host) => (
+                <code key={host} className="admin-pill mono">
+                  {host}
+                </code>
+              ))}
+            </dd>
+            <dt>Arayüz adresleri</dt>
+            <dd className="row-tight">
+              {data.allowed_origins.map((origin) => (
+                <code key={origin} className="admin-pill mono">
+                  {origin}
+                </code>
+              ))}
+            </dd>
+          </dl>
+        </Card>
+  )
+
+  const maintenanceCard = (
+        <Card title="Bakım" subtitle="Veritabanı yedeği, sıkıştırma ve demo temizliği">
+          <div className="admin-actions">
+            <div className="admin-action">
+              <div>
+                <strong>Yedek al</strong>
+                <p className="small muted">Çalışırken tutarlı bir kopya alır: data/backups</p>
+              </div>
+              <button className="btn btn-sm btn-primary" type="button" disabled={busy !== null || offline} onClick={backup}>
+                {busy === 'backup' ? <Spinner /> : <IconDatabase />} Yedek al
+              </button>
+            </div>
+            <div className="admin-action">
+              <div>
+                <strong>Sıkıştır (VACUUM)</strong>
+                <p className="small muted">Silinen kayıtlardan kalan boş alanı geri kazanır; veri değişmez.</p>
+              </div>
+              <button className="btn btn-sm" type="button" disabled={busy !== null || offline} onClick={vacuum}>
+                {busy === 'vacuum' ? <Spinner /> : <IconRefresh />} Sıkıştır
+              </button>
+            </div>
+            <div className="admin-action">
+              <div>
+                <strong>Demo ilanları sil</strong>
+                <p className="small muted">
+                  {data.demo_jobs ? `${data.demo_jobs} demo ilan var. Gerçek ilanlar korunur.` : 'Demo ilan yok.'}
+                </p>
+              </div>
+              <button
+                className="btn btn-sm btn-danger"
+                type="button"
+                disabled={busy !== null || offline || data.demo_jobs === 0}
+                onClick={clearDemo}
+              >
+                {busy === 'demo' ? <Spinner /> : <IconTrash />} Sil
+              </button>
+            </div>
+          </div>
+          <div className="divider" />
+          <div className="section-title">Son yedekler</div>
+          {data.backups.length === 0 ? (
+            <p className="small muted" style={{ margin: 0 }}>
+              Henüz yedek alınmadı.
+            </p>
+          ) : (
+            <table className="table">
+              <tbody>
+                {data.backups.slice(0, 5).map((item) => (
+                  <tr key={item.name}>
+                    <td className="mono">{item.name}</td>
+                    <td className="muted">{formatSize(item.size_bytes)}</td>
+                    <td className="muted">{formatDate(item.created_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+  )
+
+  const inventoryCard = (
+        <Card title="Veri envanteri" subtitle={<span className="mono">{data.database_path}</span>} bodyless>
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Tablo</th>
+                <th style={{ textAlign: 'right' }}>Kayıt</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(data.table_counts).map(([table, count]) => (
+                <tr key={table}>
+                  <td>
+                    {TABLE_LABELS[table] ?? table} <span className="small muted mono">{table}</span>
+                  </td>
+                  <td style={{ textAlign: 'right' }}>{count.toLocaleString('tr-TR')}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="card-body">
+            <div className="section-title">Dosya klasörleri</div>
+            <table className="table">
+              <tbody>
+                {data.folders.map((folder) => (
+                  <tr key={folder.key} title={folder.path}>
+                    <td>{folder.label}</td>
+                    <td className="muted">{folder.files} dosya</td>
+                    <td className="muted" style={{ textAlign: 'right' }}>
+                      {formatSize(folder.size_bytes)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+  )
+
+  const configCard = (
+        <Card title="Yapılandırma" subtitle="Salt okunur. Değiştirmek için .env dosyasını düzenleyip uygulamayı yeniden başlatın.">
+          <div className="stack" style={{ gap: 12 }}>
+            {settingGroups.map(([group, items]) => (
+              <div key={group}>
+                <div className="section-title">{group}</div>
+                <dl className="kv admin-kv">
+                  {items.map((item) => (
+                    <div key={item.key} style={{ display: 'contents' }}>
+                      <dt className="mono">{item.key}</dt>
+                      <dd>
+                        {item.secret ? (
+                          <Badge tone={item.value === 'ayarlı' ? 'success' : 'default'}>{item.value}</Badge>
+                        ) : (
+                          <span className="truncate" title={item.value}>
+                            {item.value}
+                          </span>
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            ))}
+            <p className="small muted" style={{ margin: 0 }}>
+              Python {data.python_version} · {data.platform} · başlangıç {formatDate(data.started_at)}
+            </p>
+          </div>
+        </Card>
+  )
+
+  const scraperCard = (
+        <Card title="Son scraper etkinlikleri" bodyless>
+          {scraperLogs.length === 0 ? (
+            <EmptyState message="Bu oturumda henüz ilan çekimi yapılmadı." />
+          ) : (
+            <table className="table">
+              <tbody>
+                {scraperLogs.map((log, index) => (
+                  <tr key={`${log.timestamp}-${index}`}>
+                    <td className="muted small">{formatDate(log.timestamp)}</td>
+                    <td>{log.source}</td>
+                    <td>
+                      <Badge tone={LOG_TONE[log.level]}>{log.level}</Badge>
+                    </td>
+                    <td className="small">{log.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </Card>
+  )
+
+  if (detail) {
+    const meta = DETAILS[detail]
+    return (
+      <div className="stack admin admin-detail" key={detail}>
+        <div className="page-head">
+          <div>
+            <button className="btn btn-sm btn-ghost admin-back" type="button" onClick={closeDetail}>
+              <IconChevronLeft /> Yönetim Paneli
+            </button>
+            <h1 className="page-title">{meta.title}</h1>
+            <p className="page-desc">{meta.desc}</p>
+          </div>
+          <button className="btn btn-sm" type="button" onClick={() => void load()} disabled={busy !== null}>
+            <IconRefresh /> Yenile
+          </button>
+        </div>
+
+        {error && <Alert kind="error">{error}</Alert>}
+        {notice && <Alert kind="success">{notice}</Alert>}
+
+        {detail === 'kayitlar' && (
+          <>
+            <Card title="Kayıt dağılımı" subtitle={`Toplam ${totals.records.toLocaleString('tr-TR')} kayıt · ${data.demo_jobs} demo ilan`} bodyless>
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Tablo</th>
+                    <th style={{ width: '40%' }}>Pay</th>
+                    <th style={{ textAlign: 'right' }}>Kayıt</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Object.entries(data.table_counts)
+                    .sort((a, b) => b[1] - a[1])
+                    .map(([table, count]) => {
+                      const share = totals.records ? (count / totals.records) * 100 : 0
+                      return (
+                        <tr key={table}>
+                          <td>
+                            {TABLE_LABELS[table] ?? table} <span className="small muted mono">{table}</span>
+                          </td>
+                          <td>
+                            <div className="share-bar" title={`%${share.toFixed(1)}`}>
+                              <span style={{ width: `${Math.max(share, count ? 1 : 0)}%` }} />
+                            </div>
+                          </td>
+                          <td style={{ textAlign: 'right' }}>{count.toLocaleString('tr-TR')}</td>
+                        </tr>
+                      )
+                    })}
+                </tbody>
+              </table>
+            </Card>
+            {inventoryCard}
+          </>
+        )}
+
+        {detail === 'veritabani' && (
+          <div className="grid grid-2" style={{ alignItems: 'start' }}>
+            <Card title="Veritabanı dosyası" subtitle={<span className="mono">{data.database_path}</span>}>
+              <dl className="kv">
+                <dt>Toplam boyut</dt>
+                <dd>{formatSize(data.database_size_bytes + data.wal_size_bytes)}</dd>
+                <dt>Veri dosyası</dt>
+                <dd>{formatSize(data.database_size_bytes)}</dd>
+                <dt>WAL günlüğü</dt>
+                <dd>{formatSize(data.wal_size_bytes)}</dd>
+                <dt>Toplam kayıt</dt>
+                <dd>{totals.records.toLocaleString('tr-TR')}</dd>
+                <dt>Yedek sayısı</dt>
+                <dd>{data.backups.length}</dd>
+              </dl>
+            </Card>
+            {maintenanceCard}
+          </div>
+        )}
+
+        {detail === 'guvenlik' && securityCard}
+
+        {detail === 'sistem' && (
+          <>
+            <div className="grid grid-2" style={{ alignItems: 'start' }}>
+              <Card title="Sistem" subtitle="Çalışan sunucunun anlık durumu">
+                <dl className="kv">
+                  <dt>Çalışma süresi</dt>
+                  <dd>{formatUptime(data.uptime_seconds)}</dd>
+                  <dt>Başlangıç</dt>
+                  <dd>{formatDate(data.started_at)}</dd>
+                  <dt>Sürüm</dt>
+                  <dd>{data.version}</dd>
+                  <dt>Ortam</dt>
+                  <dd>{data.app_env}</dd>
+                  <dt>Python</dt>
+                  <dd>{data.python_version}</dd>
+                  <dt>Platform</dt>
+                  <dd>{data.platform}</dd>
+                </dl>
+              </Card>
+              {configCard}
+            </div>
+            <RunHistory />
+            {scraperCard}
+          </>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="stack admin">
       <div className="page-head">
@@ -245,6 +575,7 @@ export default function AdminPanel({
       <div className="stat-grid">
         {[
           {
+            key: 'sistem' as AdminDetail,
             tone: 'violet',
             icon: <IconRefresh />,
             label: 'Çalışma süresi',
@@ -252,6 +583,7 @@ export default function AdminPanel({
             delta: `sürüm ${data.version} · ${data.app_env}`,
           },
           {
+            key: 'veritabani' as AdminDetail,
             tone: 'blue',
             icon: <IconDatabase />,
             label: 'Veritabanı',
@@ -259,6 +591,7 @@ export default function AdminPanel({
             delta: `WAL ${formatSize(data.wal_size_bytes)}`,
           },
           {
+            key: 'kayitlar' as AdminDetail,
             tone: 'pink',
             icon: <IconDatabase />,
             label: 'Toplam kayıt',
@@ -266,6 +599,7 @@ export default function AdminPanel({
             delta: `${data.demo_jobs} demo ilan`,
           },
           {
+            key: 'guvenlik' as AdminDetail,
             tone: 'fuchsia',
             icon: totals.warnings ? <IconAlert /> : <IconShield />,
             label: 'Güvenlik',
@@ -273,7 +607,13 @@ export default function AdminPanel({
             delta: `${data.checks.length} denetim`,
           },
         ].map((card) => (
-          <section key={card.label} className="card stat">
+          <button
+            key={card.label}
+            type="button"
+            className="card stat stat-link"
+            onClick={() => openDetail(card.key)}
+            aria-label={`${card.label}: ${card.value}. Ayrıntıları aç`}
+          >
             <div className={`stat-icon ${card.tone}`}>{card.icon}</div>
             <div>
               <div className="stat-label">{card.label}</div>
@@ -282,7 +622,10 @@ export default function AdminPanel({
                 <span className="delta">{card.delta}</span>
               </div>
             </div>
-          </section>
+            <span className="stat-more" aria-hidden="true">
+              Ayrıntılar <IconChevronRight />
+            </span>
+          </button>
         ))}
       </div>
 
@@ -510,190 +853,21 @@ export default function AdminPanel({
       </div>
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
-        <Card title="Güvenlik denetimleri" subtitle="Yapılandırmanın anlık değerlendirmesi">
-          <ul className="admin-checks">
-            {data.checks.map((check) => (
-              <li key={check.key} className={`admin-check admin-check-${check.level}`}>
-                <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <strong>{check.label}</strong>
-                  <Badge tone={CHECK_TONE[check.level]}>{CHECK_LABEL[check.level]}</Badge>
-                </div>
-                {check.detail && <p className="small muted admin-check-detail">{check.detail}</p>}
-              </li>
-            ))}
-          </ul>
-          <div className="divider" />
-          <div className="section-title">Erişim izinleri</div>
-          <dl className="kv">
-            <dt>Ana makineler</dt>
-            <dd className="row-tight">
-              {data.allowed_hosts.map((host) => (
-                <code key={host} className="admin-pill mono">
-                  {host}
-                </code>
-              ))}
-            </dd>
-            <dt>Arayüz adresleri</dt>
-            <dd className="row-tight">
-              {data.allowed_origins.map((origin) => (
-                <code key={origin} className="admin-pill mono">
-                  {origin}
-                </code>
-              ))}
-            </dd>
-          </dl>
-        </Card>
+        {securityCard}
 
-        <Card title="Bakım" subtitle="Veritabanı yedeği, sıkıştırma ve demo temizliği">
-          <div className="admin-actions">
-            <div className="admin-action">
-              <div>
-                <strong>Yedek al</strong>
-                <p className="small muted">Çalışırken tutarlı bir kopya alır: data/backups</p>
-              </div>
-              <button className="btn btn-sm btn-primary" type="button" disabled={busy !== null || offline} onClick={backup}>
-                {busy === 'backup' ? <Spinner /> : <IconDatabase />} Yedek al
-              </button>
-            </div>
-            <div className="admin-action">
-              <div>
-                <strong>Sıkıştır (VACUUM)</strong>
-                <p className="small muted">Silinen kayıtlardan kalan boş alanı geri kazanır; veri değişmez.</p>
-              </div>
-              <button className="btn btn-sm" type="button" disabled={busy !== null || offline} onClick={vacuum}>
-                {busy === 'vacuum' ? <Spinner /> : <IconRefresh />} Sıkıştır
-              </button>
-            </div>
-            <div className="admin-action">
-              <div>
-                <strong>Demo ilanları sil</strong>
-                <p className="small muted">
-                  {data.demo_jobs ? `${data.demo_jobs} demo ilan var. Gerçek ilanlar korunur.` : 'Demo ilan yok.'}
-                </p>
-              </div>
-              <button
-                className="btn btn-sm btn-danger"
-                type="button"
-                disabled={busy !== null || offline || data.demo_jobs === 0}
-                onClick={clearDemo}
-              >
-                {busy === 'demo' ? <Spinner /> : <IconTrash />} Sil
-              </button>
-            </div>
-          </div>
-          <div className="divider" />
-          <div className="section-title">Son yedekler</div>
-          {data.backups.length === 0 ? (
-            <p className="small muted" style={{ margin: 0 }}>
-              Henüz yedek alınmadı.
-            </p>
-          ) : (
-            <table className="table">
-              <tbody>
-                {data.backups.slice(0, 5).map((item) => (
-                  <tr key={item.name}>
-                    <td className="mono">{item.name}</td>
-                    <td className="muted">{formatSize(item.size_bytes)}</td>
-                    <td className="muted">{formatDate(item.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
+        {maintenanceCard}
       </div>
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
-        <Card title="Veri envanteri" subtitle={<span className="mono">{data.database_path}</span>} bodyless>
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Tablo</th>
-                <th style={{ textAlign: 'right' }}>Kayıt</th>
-              </tr>
-            </thead>
-            <tbody>
-              {Object.entries(data.table_counts).map(([table, count]) => (
-                <tr key={table}>
-                  <td>
-                    {TABLE_LABELS[table] ?? table} <span className="small muted mono">{table}</span>
-                  </td>
-                  <td style={{ textAlign: 'right' }}>{count.toLocaleString('tr-TR')}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <div className="card-body">
-            <div className="section-title">Dosya klasörleri</div>
-            <table className="table">
-              <tbody>
-                {data.folders.map((folder) => (
-                  <tr key={folder.key} title={folder.path}>
-                    <td>{folder.label}</td>
-                    <td className="muted">{folder.files} dosya</td>
-                    <td className="muted" style={{ textAlign: 'right' }}>
-                      {formatSize(folder.size_bytes)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
+        {inventoryCard}
 
-        <Card title="Yapılandırma" subtitle="Salt okunur. Değiştirmek için .env dosyasını düzenleyip uygulamayı yeniden başlatın.">
-          <div className="stack" style={{ gap: 12 }}>
-            {settingGroups.map(([group, items]) => (
-              <div key={group}>
-                <div className="section-title">{group}</div>
-                <dl className="kv admin-kv">
-                  {items.map((item) => (
-                    <div key={item.key} style={{ display: 'contents' }}>
-                      <dt className="mono">{item.key}</dt>
-                      <dd>
-                        {item.secret ? (
-                          <Badge tone={item.value === 'ayarlı' ? 'success' : 'default'}>{item.value}</Badge>
-                        ) : (
-                          <span className="truncate" title={item.value}>
-                            {item.value}
-                          </span>
-                        )}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            ))}
-            <p className="small muted" style={{ margin: 0 }}>
-              Python {data.python_version} · {data.platform} · başlangıç {formatDate(data.started_at)}
-            </p>
-          </div>
-        </Card>
+        {configCard}
       </div>
 
       <RunHistory />
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
-        <Card title="Son scraper etkinlikleri" bodyless>
-          {scraperLogs.length === 0 ? (
-            <EmptyState message="Bu oturumda henüz ilan çekimi yapılmadı." />
-          ) : (
-            <table className="table">
-              <tbody>
-                {scraperLogs.map((log, index) => (
-                  <tr key={`${log.timestamp}-${index}`}>
-                    <td className="muted small">{formatDate(log.timestamp)}</td>
-                    <td>{log.source}</td>
-                    <td>
-                      <Badge tone={LOG_TONE[log.level]}>{log.level}</Badge>
-                    </td>
-                    <td className="small">{log.message}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </Card>
+        {scraperCard}
 
         <Card title="Son aktarımlar" bodyless>
           {dispatchLogs.length === 0 ? (

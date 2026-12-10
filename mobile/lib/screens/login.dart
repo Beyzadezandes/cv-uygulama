@@ -126,6 +126,49 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  /// Ayrı yönetici girişi: Yönetim Paneli yalnızca web sitesindedir; yönetici adresi tarayıcıda açılır.
+  Future<void> _adminLogin() async {
+    final url = Uri.parse('${widget.api.server}/#/yonetim');
+    final open = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: Palette.pearl,
+      builder: (context) {
+        final theme = Theme.of(context);
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(22, 0, 22, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                const Icon(Icons.shield_outlined, color: Color(0xFFB4573A)),
+                const SizedBox(width: 8),
+                Text('Yönetici girişi', style: theme.textTheme.titleLarge),
+              ]),
+              const SizedBox(height: 10),
+              Text(
+                'Yönetici girişi kullanıcı girişinden ayrıdır. Yönetim Paneli (kullanıcılar, proxy, bakım) '
+                'web sitesindeki yönetici adresinde açılır; yalnızca onaylı yöneticiler girebilir.',
+                style: theme.textTheme.bodyMedium?.copyWith(color: Palette.slate.withValues(alpha: 0.75), height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              Text(url.toString(), style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(backgroundColor: Palette.peach, foregroundColor: Palette.slate),
+                onPressed: () => Navigator.of(context).pop(true),
+                icon: const Icon(Icons.open_in_new, size: 18),
+                label: const Text('Yönetici girişini tarayıcıda aç'),
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+    if (open != true || !mounted) return;
+    final ok = await launchUrl(url, mode: LaunchMode.externalApplication);
+    if (!ok && mounted) setState(() => _error = 'Tarayıcı açılamadı: $url');
+  }
+
   Future<void> _serverSettings() async {
     final changed = await showServerDialog(context, widget.api);
     if (changed == true) {
@@ -264,7 +307,28 @@ class _LoginScreenState extends State<LoginScreen> {
                       ]),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
+                  // Yönetici girişi kullanıcı girişinden ayrıdır: Yönetim Paneli web sitesindeki
+                  // ayrı yönetici adresinde (#/yonetim) açılır.
+                  Row(children: [
+                    Expanded(
+                      child: Text('Yönetici misiniz?',
+                          style: theme.textTheme.bodySmall?.copyWith(color: Palette.slate.withValues(alpha: 0.6))),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _busy ? null : _adminLogin,
+                      style: OutlinedButton.styleFrom(
+                        // Temadaki tam genişlik (Size.fromHeight) satırı bozmasın.
+                        minimumSize: const Size(0, 44),
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        foregroundColor: const Color(0xFFB4573A),
+                        side: BorderSide(color: Palette.peach.withValues(alpha: 0.7)),
+                      ),
+                      icon: const Icon(Icons.shield_outlined, size: 18),
+                      label: const Text('Yönetici girişi'),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
                   TextButton.icon(
                     onPressed: _serverSettings,
                     icon: const Icon(Icons.dns_outlined, size: 18),

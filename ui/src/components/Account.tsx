@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api } from '../services/api'
 import type { AccountOverview, User } from '../types'
 import { Alert, Badge, Card, Field, Spinner } from './ui'
+import { IconSettings } from './icons'
 
 function formatDate(iso: string): string {
   if (!iso) return '—'
@@ -24,7 +25,7 @@ export default function Account({
   user: User
   onUserChange: (user: User) => void
   onLogout: () => void
-  onNavigate: (section: 'basecv' | 'cvs' | 'approval') => void
+  onNavigate: (section: 'basecv' | 'cvs' | 'approval' | 'automation') => void
 }) {
   const [overview, setOverview] = useState<AccountOverview | null>(null)
   const [name, setName] = useState(user.display_name)
@@ -96,9 +97,14 @@ export default function Account({
             yalnızca size görünür.
           </p>
         </div>
-        <button className="btn btn-sm btn-danger" type="button" onClick={onLogout}>
-          Çıkış yap
-        </button>
+        <div className="row-tight">
+          <button className="btn btn-sm" type="button" onClick={() => onNavigate('automation')}>
+            <IconSettings className="btn-icon" /> Ayarlar
+          </button>
+          <button className="btn btn-sm btn-danger" type="button" onClick={onLogout}>
+            Çıkış yap
+          </button>
+        </div>
       </div>
 
       {notice && <Alert kind="success">{notice}</Alert>}
@@ -322,7 +328,7 @@ function AdminRequestCard({ user, onUserChange }: { user: User; onUserChange: (u
       {pending && !setupRequired ? (
         <p className="small" style={{ margin: 0 }}>
           <Badge tone="warning">Onay bekliyor</Badge> Başvurunuz {formatDate(user.admin_request_at)} tarihinde
-          gönderildi. Uygulama sahibi onayladığında yönetici adresinden (/#/yonetim) Yönetim Paneli’ne girebilirsiniz.
+          gönderildi. Uygulama sahibi onayladığında giriş ekranındaki Yönetici girişi ile Yönetim Paneli’ne girebilirsiniz.
         </p>
       ) : (
         <form className="stack" onSubmit={submit}>

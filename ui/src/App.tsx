@@ -15,6 +15,8 @@ import StarField from './components/StarField'
 import Automation from './components/Automation'
 import Inbox from './components/Inbox'
 import AdminPanel from './components/AdminPanel'
+import SettingsTabs from './components/SettingsTabs'
+import EmailPrompt, { EMAIL_DIGEST_ANCHOR } from './components/EmailPrompt'
 import Account, { ROLE_LABELS } from './components/Account'
 import Login from './components/Login'
 import AdminGate from './components/AdminGate'
@@ -72,13 +74,6 @@ const NAV_GROUPS: NavGroup<SectionKey>[] = [
     ],
   },
   {
-    title: 'Otomasyon',
-    items: [
-      { key: 'automation', label: 'Zamanlayıcı & AI seçim', hint: 'Otomatik toplama, AI seçim, günlük özet e-postası' },
-      { key: 'inbox', label: 'E-posta (IMAP)', hint: 'Gelen kutusu: başvuru yanıtları ve ilan e-postaları' },
-    ],
-  },
-  {
     title: 'Yönetici',
     admin: true,
     items: [
@@ -94,6 +89,9 @@ const ADMIN_SECTIONS: ReadonlySet<SectionKey> = new Set<SectionKey>(['admin', 'p
 const ALL_SECTIONS: ReadonlySet<SectionKey> = new Set<SectionKey>([
   ...NAV_GROUPS.flatMap((group) => group.items.map((item) => item.key)),
   'account',
+  // Ayarlar (profil menüsü): otomasyon ve e-posta gelen kutusu
+  'automation',
+  'inbox',
 ])
 
 /** Başvuru akışının ekranları: üstte adım çubuğu görünür. */
@@ -135,11 +133,6 @@ function readLocation(): { section: SectionKey | null; jobId: string | null } {
 
 function hashFor(section: SectionKey, jobId: string | null): string {
   return section === 'review' && jobId ? `#/review/${encodeURIComponent(jobId)}` : `#/${section}`
-}
-
-function minutesLeft(iso: string): number {
-  const diff = new Date(iso).getTime() - Date.now()
-  return Number.isNaN(diff) ? 0 : Math.max(0, Math.ceil(diff / 60000))
 }
 
 const THEME_KEY = 'kariyerizi-theme'
@@ -223,7 +216,12 @@ function Workspace({
   // Girişten hemen sonra açılış animasyonu oynar; rehber yalnızca ilk girişte gösterilir.
   const [welcome, setWelcome] = useState(() => {
     const justSignedIn = takeIntroOnSignIn()
-    if (adminMode) return false
+    if (adminMode) {
+      // Yönetici adresinden giriş: açılış oynamaz; işaret de silinir ki yönetici modundan
+      // çıkınca ya da sayfa yenilenince animasyon beklenmedik anda başlamasın.
+      clearIntroOnSignIn()
+      return false
+    }
     try {
       return justSignedIn || !localStorage.getItem(introSeenKey(user.id))
     } catch {
@@ -256,7 +254,9 @@ function Workspace({
   const [exitHint, setExitHint] = useState(false)
   const exitArmed = useRef(0)
   useEffect(() => {
-    const target = hashFor(section, readLocation().jobId)
+    // Yönetim Paneli alt sayfası (#/admin/kayitlar) yenilemede korunur.
+    const keepAdminSub = section === 'admin' && /^#\/admin\/[a-z]+/.test(window.location.hash)
+    const target = keepAdminSub ? window.location.hash : hashFor(section, readLocation().jobId)
     const state = window.history.state as { kz?: string } | null
     if (!state?.kz) {
       window.history.replaceState({ kz: 'root' }, '', target)
@@ -547,6 +547,21 @@ function Workspace({
     void reloadJobs()
   }, [reloadApplications, reloadJobs])
 
+  /** E-posta bildirimi önerisi kabul edildi: Ayarlar › Otomasyon'daki e-posta kartına gidilir. */
+  const openEmailSettings = () => {
+    setSection('automation')
+    let tries = 0
+    const find = () => {
+      const card = document.getElementById(EMAIL_DIGEST_ANCHOR)
+      if (card) {
+        card.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        card.classList.add('flash')
+        window.setTimeout(() => card.classList.remove('flash'), 1800)
+      } else if (tries++ < 30) window.setTimeout(find, 100)
+    }
+    window.setTimeout(find, 50)
+  }
+
   const finishWelcome = useCallback(() => {
     clearIntroOnSignIn()
     try {
@@ -622,6 +637,7 @@ function Workspace({
         onGenerate={selectJob}
         onReviewJob={(jobId) => openReview(jobId)}
         onUnpick={pickJob}
+        onSettings={() => setSection('automation')}
         extra={isAdmin ? <NotificationBell onOpenAdmin={() => setSection('admin')} /> : null}
       />
 
@@ -679,6 +695,8 @@ function Workspace({
             onStartReview={() => setSection('review')}
           />
         )}
+
+        {section === 'review' && !welcome && <EmailPrompt userId={user.id} onAccept={openEmailSettings} />}
 
         {section === 'review' && (
           <ReviewJobs
@@ -755,7 +773,7 @@ function Workspace({
 
         {inAdminZone && adminMode && (
           <div className="admin-banner" role="status">
-            <span>Yönetici modu · {minutesLeft(user.admin_until)} dk işlem yapılmazsa kapanır</span>
+            <span>Yönetici modu açık · çıkış yapana kadar sürer</span>
             <span className="spacer" />
             <button className="btn btn-sm" type="button" onClick={() => void exitAdminMode()}>
               Yönetici modundan çık
@@ -771,12 +789,15 @@ function Workspace({
           )
         )}
 
+        {(section === 'automation' || section === 'inbox') && <SettingsTabs current={section} onGo={setSection} />}
+
         {section === 'automation' && (
           <Automation
             sources={sources}
             liveScrapingEnabled={health?.live_scraping ?? false}
             onJobsChanged={reloadJobs}
             canManage={adminMode}
+            userEmail={user.email}
           />
         )}
 

@@ -200,3 +200,38 @@ def test_cli_setup_code_command(storage, capsys):
     assert manage.main(["kurulum-kodu"]) == 0
     out = capsys.readouterr().out
     assert "Yönetici kurulum kodu:" in out
+
+
+def test_new_applicant_sets_own_password_and_logs_in_after_owner_approval(admin_user, storage):
+    """Yeni hesapla başvuran kendi parolasını belirler; sahip onaylayınca o parolayla yönetici girer."""
+    own_password = "Basvuran-Parola-42"
+    c = _client()
+    applied = c.post(
+        "/auth/admin/apply",
+        json={
+            "email": OTHER_EMAIL,
+            "password": own_password,
+            "create_account": True,
+            "display_name": "Demo Başvuran",
+            "note": "Destek ekibindeyim",
+        },
+    )
+    assert applied.status_code == 200 and applied.json()["status"] == "pending"
+    # Onaydan önce yönetici girişi reddedilir.
+    early = _client().post("/auth/login", json={"email": OTHER_EMAIL, "password": own_password, "admin": True})
+    assert early.status_code == 403
+
+    owner = _owner_client()
+    notes = [n for n in owner.get("/notifications").json()["items"] if n["category"] == "admin_request"]
+    assert notes and OTHER_EMAIL in notes[0]["message"]
+    uid = storage.get_user_by_email(OTHER_EMAIL)["id"]
+    assert owner.post(f"/admin/admin-requests/{uid}/approve").status_code == 200
+
+    # Onaydan sonra kendi belirlediği parolayla giriş: yönetici modu doğrudan açılır.
+    new_admin = _client()
+    ok = new_admin.post("/auth/login", json={"email": OTHER_EMAIL, "password": own_password, "admin": True})
+    assert ok.status_code == 200 and ok.json()["admin_mode"] is True
+    assert new_admin.get("/admin/overview").status_code == 200
+    # Normal girişle de yönetici modu açılır; parola ikinci kez sorulmaz.
+    plain = _client()
+    assert plain.post("/auth/login", json={"email": OTHER_EMAIL, "password": own_password}).json()["admin_mode"] is True

@@ -94,7 +94,9 @@ def login(
         )
     token, _ = auth.start_session(storage, user["id"], request.headers.get("user-agent", ""))
     _set_cookie(response, token)
-    if payload.admin:
+    # Yönetici hesabı kendi parolasıyla girdi: yönetici modu da açılır; Yönetim Paneli'nde
+    # parola ikinci kez sorulmaz.
+    if payload.admin or user.get("role") == auth.ROLE_ADMIN:
         session = auth.resolve_session(storage, token)
         user = auth.enter_admin_mode(storage, session, payload.password) if session else user
     return UserPublic(**auth.public_user(user))
@@ -171,7 +173,10 @@ def exit_admin(user: Dict[str, Any] = Depends(require_user), storage: Storage = 
 
 
 _APPROVED_MESSAGE = "Kurulum kodu doğrulandı: artık uygulamanın sahibi ve yöneticisisiniz."
-_PENDING_MESSAGE = "Başvurunuz alındı. Uygulama sahibi onayladığında Yönetici girişi ile girebilirsiniz."
+_PENDING_MESSAGE = (
+    "Başvurunuz alındı ve uygulama sahibinin onayına gönderildi. Onaylandığında başvurudaki e-posta ve "
+    "parolanızla Yönetici girişinden girebilirsiniz."
+)
 
 
 @router.post("/admin/apply", response_model=AdminApplyResult, summary="Giriş ekranından yönetici başvurusu")

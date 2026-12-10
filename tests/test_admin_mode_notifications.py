@@ -18,12 +18,17 @@ def _login(c: TestClient, email: str = TEST_ADMIN_EMAIL, admin: bool = False):
     return c.post("/auth/login", json={"email": email, "password": TEST_PASSWORD, "admin": admin})
 
 
-def test_admin_area_needs_separate_admin_login(admin_user):
+def test_admin_password_login_opens_admin_mode_once(admin_user):
     c = _client()
     assert _login(c).status_code == 200
     me = c.get("/auth/me").json()
-    assert me["role"] == "admin" and me["admin_mode"] is False
-    # Normal oturumla yönetim alanı kapalı.
+    # Yönetici kendi parolasıyla girdi: yönetici modu açık, parola yeniden sorulmaz.
+    assert me["role"] == "admin" and me["admin_mode"] is True
+    assert c.get("/admin/overview").status_code == 200
+    # Süre ~oturum kadar: hareketsizlik zaman aşımı yok.
+    assert me["admin_until"] > "2000"
+    assert c.post("/auth/admin/exit").json()["admin_mode"] is False
+    # Yönetici modundan çıkınca yönetim alanı kapalı.
     for path in ("/admin/overview", "/admin/users", "/proxy"):
         response = c.get(path)
         assert response.status_code == 403
@@ -150,6 +155,7 @@ def test_live_run_history_is_admin_only(admin_user):
 
     admin = _client()
     assert _login(admin).status_code == 200
-    assert admin.get("/auto-collect/runs").status_code == 403  # yönetici girişi yapılmadan
+    admin.post("/auth/admin/exit")
+    assert admin.get("/auto-collect/runs").status_code == 403  # yönetici modu kapalıyken
     assert _login(admin, admin=True).status_code == 200
     assert admin.get("/auto-collect/runs").status_code == 200

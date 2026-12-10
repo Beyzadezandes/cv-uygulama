@@ -248,3 +248,64 @@ Future<bool?> showServerDialog(BuildContext context, Api api) {
     ),
   );
 }
+
+/// "Onaylandı" penceresi: bir kayıt sunucuda başarıyla tamamlandığında gösterilir (web ile aynı).
+Future<void> showConfirmedDialog(
+  BuildContext context, {
+  required String message,
+  List<(String, String)> facts = const [],
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (context) {
+      final theme = Theme.of(context);
+      return AlertDialog(
+        backgroundColor: Palette.pearl,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        contentPadding: const EdgeInsets.fromLTRB(22, 26, 22, 8),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(color: const Color(0xFF2E9E6E).withValues(alpha: 0.14), shape: BoxShape.circle),
+            child: const Icon(Icons.check_rounded, color: Color(0xFF2E9E6E), size: 30),
+          ),
+          const SizedBox(height: 14),
+          Text('Onaylandı', style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          Text(message,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(color: Palette.slate.withValues(alpha: 0.7), height: 1.45)),
+          if (facts.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Row(children: [
+              for (final (label, value) in facts)
+                Expanded(
+                  child: Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    decoration: BoxDecoration(
+                      color: Palette.aqua.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(children: [
+                      Text(label, style: theme.textTheme.labelSmall?.copyWith(color: Palette.slate.withValues(alpha: 0.6))),
+                      const SizedBox(height: 2),
+                      Text(value, style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+                    ]),
+                  ),
+                ),
+            ]),
+          ],
+        ]),
+        actionsPadding: const EdgeInsets.fromLTRB(22, 8, 22, 20),
+        actions: [
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Tamam')),
+          ),
+        ],
+      );
+    },
+  );
+}

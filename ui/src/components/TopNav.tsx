@@ -8,6 +8,7 @@ import {
   IconLogout,
   IconMenu,
   IconMoon,
+  IconSettings,
   IconSparkles,
   IconSun,
   IconUser,
@@ -117,6 +118,8 @@ interface Props<K extends string> {
   onLogout: () => void
   onAccount: () => void
   onReplayIntro: () => void
+  /** Ayarlar: otomasyon, e-posta bildirimi ve gelen kutusu */
+  onSettings: () => void
   llmConfigured: boolean
   picked: JobPostingView[]
   onOpenPicked: () => void
@@ -138,6 +141,7 @@ export default function TopNav<K extends string>({
   onLogout,
   onAccount,
   onReplayIntro,
+  onSettings,
   llmConfigured,
   picked,
   onOpenPicked,
@@ -364,6 +368,17 @@ export default function TopNav<K extends string>({
                   }}
                 >
                   <IconUser className="menu-icon" /> Hesabım
+                </button>
+                <button
+                  type="button"
+                  className="menu-row"
+                  onClick={() => {
+                    close()
+                    setMobileOpen(false)
+                    onSettings()
+                  }}
+                >
+                  <IconSettings className="menu-icon" /> Ayarlar
                 </button>
                 <button
                   type="button"

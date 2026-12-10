@@ -17,6 +17,8 @@ interface Props {
   onJobsChanged: () => Promise<void> | void
   /** Ortak toplama ayarları yalnızca geliştiricilere (admin) açıktır. */
   canManage?: boolean
+  /** Günlük özet alıcısı boşsa önerilecek adres (hesabın kendi e-postası) */
+  userEmail?: string
 }
 
 const VERDICT_LABELS: Record<SelectionVerdict, string> = {
@@ -52,7 +54,7 @@ const DEFAULT_CONFIG: AutoCollectConfig = {
   review_score: 40,
 }
 
-export default function Automation({ sources, liveScrapingEnabled, onJobsChanged, canManage = true }: Props) {
+export default function Automation({ sources, liveScrapingEnabled, onJobsChanged, canManage = true, userEmail = '' }: Props) {
   const [status, setStatus] = useState<AutoCollectStatus | null>(null)
   const [config, setConfig] = useState<AutoCollectConfig>(DEFAULT_CONFIG)
   const [selections, setSelections] = useState<JobSelection[]>([])
@@ -254,7 +256,9 @@ export default function Automation({ sources, liveScrapingEnabled, onJobsChanged
         </Card>
       </div>
 
-      <EmailDigest />
+      <div id="eposta-bildirim" className="digest-anchor">
+        <EmailDigest defaultRecipient={userEmail} />
+      </div>
 
 
       <div className="split">

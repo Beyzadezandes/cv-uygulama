@@ -14,7 +14,7 @@ Web sitesiyle aynı FastAPI sunucusunu kullanan Android / iOS uygulaması. Web a
 - **Geri tuşu:** önce açık katmanı kapatır, sonra Genel Bakış'a döner; Genel Bakış'ta iki kez basınca çıkar.
 - Oturum telefonda şifreli depoda (Android Keystore / iOS Keychain) durur. Uzak sunucuda https zorunludur.
 
-Referans Ana CV, otomasyon, IMAP ve yönetim ayarları web sitesindedir. Hiçbir başvuru onaysız gönderilmez.
+Referans Ana CV, otomasyon, IMAP ve yönetim ayarları web sitesindedir. Hiçbir başvuru onaysız gönderilmez. Giriş ekranındaki ayrı **Yönetici girişi** düğmesi, web sitesindeki yönetici adresini (`#/yonetim`) tarayıcıda açar. İlana özel CV PDF olarak kaydedilince “Onaylandı” penceresi çıkar.
 
 ## Çalıştırma (Android)
 
