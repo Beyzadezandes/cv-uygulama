@@ -131,6 +131,8 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
 
   const switchMode = (next: Mode) => {
     setMode(next)
+    // Başvuru çoğunlukla hesabı olmayan biri tarafından yapılır: yeni hesap sekmesiyle açılır.
+    if (next === 'apply') setNewAccount(registrationOpen || setupRequired)
     setError(null)
     setNotice(null)
     setPassword('')
@@ -163,7 +165,6 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
         }
         else {
           setNotice(result.message)
-          setNewAccount(false)
           setNote('')
         }
       } catch (err) {
@@ -262,21 +263,21 @@ export default function Login({ onSignedIn, offline }: { onSignedIn: (user: User
             <button
               type="button"
               role="tab"
-              aria-selected={!newAccount}
-              className={`auth-tab ${!newAccount ? 'active' : ''}`}
-              onClick={() => setNewAccount(false)}
-            >
-              Hesabım var
-            </button>
-            <button
-              type="button"
-              role="tab"
               aria-selected={newAccount}
               className={`auth-tab ${newAccount ? 'active' : ''}`}
               onClick={() => setNewAccount(true)}
               disabled={!registrationOpen && !setupRequired}
             >
               Yeni hesapla başvur
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={!newAccount}
+              className={`auth-tab ${!newAccount ? 'active' : ''}`}
+              onClick={() => setNewAccount(false)}
+            >
+              Hesabım var
             </button>
           </div>
         )}

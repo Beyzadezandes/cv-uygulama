@@ -196,6 +196,12 @@ def apply_admin(
                 storage, email=payload.email, password=payload.password, display_name=payload.display_name
             )
         else:
+            if storage.get_user_by_email((payload.email or "").strip().lower()) is None:
+                raise auth.AuthError(
+                    "Bu e-postayla kayıtlı bir hesap yok. \"Yeni hesapla başvur\" sekmesini seçip "
+                    "kendi parolanızı belirleyerek başvurun.",
+                    404,
+                )
             user = auth.authenticate(storage, payload.email, payload.password)
         status_, user = auth.request_admin(storage, user, note=payload.note, setup_code=payload.setup_code)
     except auth.AuthError as exc:

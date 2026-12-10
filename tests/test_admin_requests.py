@@ -235,3 +235,9 @@ def test_new_applicant_sets_own_password_and_logs_in_after_owner_approval(admin_
     # Normal girişle de yönetici modu açılır; parola ikinci kez sorulmaz.
     plain = _client()
     assert plain.post("/auth/login", json={"email": OTHER_EMAIL, "password": own_password}).json()["admin_mode"] is True
+
+
+def test_apply_without_account_explains_new_account_tab(admin_user):
+    response = _apply(_client(), email="hesabi-yok@example.test")
+    assert response.status_code == 404
+    assert "Yeni hesapla başvur" in response.json()["detail"]
