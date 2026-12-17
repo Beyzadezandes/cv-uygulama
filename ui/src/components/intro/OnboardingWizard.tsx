@@ -12,14 +12,14 @@ const STEPS = [
 
 const ACCEPT = '.pdf,.docx,.odt,.rtf,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.oasis.opendocument.text,application/rtf,text/rtf,text/plain'
 
-const SOURCES: { name: string; kind: string; text: string }[] = [
-  { name: 'Jooble', kind: 'API', text: 'Türkiye dâhil geniş ilan arama.' },
-  { name: 'Kariyer Kapısı', kind: 'Kamu API', text: 'Kamu ilanları ve resmî duyurular.' },
-  { name: 'Remotive', kind: 'API', text: 'Uzaktan çalışma ilanları.' },
-  { name: 'Arbeitnow', kind: 'API', text: 'Avrupa ve uzaktan ilanlar.' },
-  { name: 'Kariyer.net', kind: 'HTML', text: 'robots.txt kurallarına uyularak.' },
-  { name: 'İŞKUR', kind: 'HTML', text: 'Kamu istihdam ilanları.' },
-  { name: 'IMAP gelen kutusu', kind: 'Salt okunur', text: 'İş alarmı e-postalarından ilan alma.' },
+const SOURCES: { name: string; text: string }[] = [
+  { name: 'Jooble', text: 'Türkiye dâhil geniş ilan arama.' },
+  { name: 'Kariyer Kapısı', text: 'Kamu ilanları ve resmî duyurular.' },
+  { name: 'Remotive', text: 'Uzaktan çalışma ilanları.' },
+  { name: 'Arbeitnow', text: 'Avrupa ve uzaktan ilanlar.' },
+  { name: 'Kariyer.net', text: 'robots.txt kurallarına uyularak.' },
+  { name: 'İŞKUR', text: 'Kamu istihdam ilanları.' },
+  { name: 'IMAP gelen kutusu', text: 'İş alarmı e-postalarından ilan alma.' },
 ]
 
 function hasOwnCv(cv: BaseCV): boolean {
@@ -181,7 +181,6 @@ function SourcesStep() {
           <div className="wiz-source" key={source.name}>
             <div className="wiz-source-head">
               <strong>{source.name}</strong>
-              <span className="wiz-tag">{source.kind}</span>
             </div>
             <span className="small muted">{source.text}</span>
           </div>

@@ -3386,8 +3386,7 @@ body::before {
   justify-content: space-between;
 }
 .wiz-count,
-.wiz-kicker,
-.wiz-tag {
+.wiz-kicker {
   font-family: var(--mono);
   letter-spacing: 0.12em;
   font-size: 11px;
@@ -3565,14 +3564,6 @@ body::before {
   justify-content: space-between;
   gap: 6px;
   font-size: 13.5px;
-}
-.wiz-tag {
-  font-size: 9.5px;
-  padding: 3px 6px;
-  border-radius: 999px;
-  background: rgba(133, 145, 200, 0.16);
-  color: var(--lavender-ink);
-  white-space: nowrap;
 }
 .wiz-preview {
   display: grid;
