@@ -760,6 +760,54 @@ class ScraperService:
             )
         return raw_job
 
+    def fetch_api_detail(self, source: str, raw: Dict[str, str]) -> Optional[Dict[str, str]]:
+        """API kaynağının ilan detayını okuyup açıklamaya ekler (Kariyer Kapısı ilan metni, kadrolar).
+
+        Canlı çekim kapalıysa ağa çıkılmaz. Detay alınamazsa ``None`` döner (ham ilan
+        değişmez). Her ilan için bir kez çağrılması çağıranın sorumluluğundadır.
+        """
+        api = get_api_source(source)
+        if api is None or api.detail_requests is None or api.detail_text is None:
+            return None
+        if not self.settings.scraper_live_enabled:
+            return None
+        requests = api.detail_requests(raw)
+        if not requests:
+            return None
+        allow_direct = bool(self.pool.allow_direct)
+        payloads: List[object] = []
+        for request in requests:
+            self._jitter()
+            args = dict(
+                source=source,
+                method=request.get("method", "GET"),
+                params=request.get("params") or None,
+                json_body=request.get("json_body"),
+                headers={"Accept": "application/json", **(request.get("headers") or {})},
+                max_attempts=2,
+            )
+            text = self.fetch(request["url"], direct=allow_direct, **args)
+            if (
+                text is None
+                and allow_direct
+                and self.settings.scraper_proxy_fallback
+                and self._has_real_proxy()
+                and self._last_status not in {401, 404}
+            ):
+                text = self.fetch(request["url"], direct=False, **args)
+            try:
+                payloads.append(json.loads(text) if text else None)
+            except ValueError:
+                payloads.append(None)
+        if all(payload is None for payload in payloads):
+            return None
+        detail = api.detail_text(payloads)
+        if not detail:
+            return None
+        enriched = dict(raw)
+        enriched["description"] = f"{raw.get('description', '')}\n{detail}".strip()
+        return enriched
+
     def scrape(
         self,
         sources: Optional[Sequence[str]] = None,

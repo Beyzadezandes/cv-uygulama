@@ -1061,3 +1061,200 @@ class InboxCheckResult(BaseModel):
     replies: int = 0
     job_alerts: int = 0
     jobs_added: int = 0
+
+
+# --------------------------------------------------------------------------- #
+# KPSS atama: puanlar, başvuru şartları ve uygunluk
+# --------------------------------------------------------------------------- #
+KpssGender = Literal["", "kadin", "erkek"]
+EducationLevel = Literal["", "ortaogretim", "onlisans", "lisans", "yuksek_lisans", "doktora"]
+MilitaryStatus = Literal["", "yapildi", "muaf", "tecilli", "yapilmadi"]
+KpssCheckStatus = Literal["uygun", "uygun_degil", "bilgi_eksik", "kontrol"]
+KpssVerdict = Literal["uygun", "uygun_degil", "kontrol"]
+
+_PUAN_TURU_RE = re.compile(r"^(?:KPSS)?\s*-?\s*P\s*-?\s*(\d{1,3})$")
+
+
+def normalize_puan_turu(value: str) -> str:
+    """"KPSSP3", "kpss p3", "P 3" → "P3"; "EKPSS" → "EKPSS"; tanınmayan değer büyük harfle döner."""
+    text = " ".join(str(value or "").split()).upper().replace("İ", "I")
+    if not text:
+        return ""
+    if text.startswith("EKPSS"):
+        return "EKPSS"
+    match = _PUAN_TURU_RE.match(text)
+    if match:
+        return f"P{int(match.group(1))}"
+    return text[:16]
+
+
+class KpssScore(BaseModel):
+    """Kullanıcının bir puan türündeki KPSS puanı."""
+
+    puan_turu: str = Field(max_length=16, description="P3, P93, P94, P121, EKPSS…")
+    puan: float = Field(ge=0, le=120)
+    yil: Optional[int] = Field(default=None, ge=2000, le=2100, description="Sınav yılı")
+
+    @field_validator("puan_turu")
+    @classmethod
+    def _normalize(cls, value: str) -> str:
+        normalized = normalize_puan_turu(value)
+        if not normalized:
+            raise ValueError("Puan türü boş olamaz.")
+        return normalized
+
+
+class KpssProfile(BaseModel):
+    """KPSS ilanlarının şartlarıyla karşılaştırılan bilgiler.
+
+    Tüm alanlar isteğe bağlıdır; boş bırakılan alanla ilgili şart "bilgi eksik" olarak
+    gösterilir. Eğitim düzeyi, bölüm, sürücü belgesi ve YDS boşsa Ana CV'den okunur
+    (Ana CV değiştirilmez).
+    """
+
+    scores: List[KpssScore] = Field(default_factory=list, max_length=20)
+    gender: KpssGender = ""
+    birth_date: str = Field(default="", description="YYYY-AA-GG")
+    education_level: EducationLevel = ""
+    graduation_field: str = Field(default="", max_length=160)
+    military_status: MilitaryStatus = ""
+    #: Sürücü belgesi sınıfları ("B", "C"…); "YOK" = sürücü belgem yok.
+    driving_licenses: List[str] = Field(default_factory=list, max_length=12)
+    height_cm: Optional[int] = Field(default=None, ge=100, le=250)
+    residence_city: str = Field(default="", max_length=60)
+    yds_score: Optional[float] = Field(default=None, ge=0, le=100)
+    updated_at: str = ""
+
+    @field_validator("birth_date")
+    @classmethod
+    def _birth_date(cls, value: str) -> str:
+        text = (value or "").strip()
+        if not text:
+            return ""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+            raise ValueError("Doğum tarihi YYYY-AA-GG biçiminde olmalı.")
+        return text
+
+    @field_validator("driving_licenses")
+    @classmethod
+    def _licenses(cls, value: List[str]) -> List[str]:
+        cleaned: List[str] = []
+        for item in value:
+            code = " ".join(str(item or "").split()).upper().replace("İ", "I")
+            if code and code not in cleaned:
+                cleaned.append(code[:4])
+        return ["YOK"] if "YOK" in cleaned else cleaned
+
+
+class KpssCvFacts(BaseModel):
+    """Ana CV'den okunan, KPSS şartlarında kullanılan bilgiler (salt okunur)."""
+
+    education_level: EducationLevel = ""
+    fields: List[str] = Field(default_factory=list)
+    driving_licenses: List[str] = Field(default_factory=list)
+    yds_score: Optional[float] = None
+    notes: List[str] = Field(default_factory=list)
+
+
+class KpssProfileView(BaseModel):
+    profile: KpssProfile
+    cv: KpssCvFacts
+    #: Değerlendirmede kullanılan eğitim düzeyi (profil, yoksa Ana CV).
+    effective_education_level: EducationLevel = ""
+    #: Boş bırakılan ve bazı ilanlarda gereken bilgiler.
+    missing: List[str] = Field(default_factory=list)
+
+
+class KpssScoreRule(BaseModel):
+    """İlanın istediği puan türü ve (varsa) asgari puan. Boş puan türü: herhangi bir KPSS puanı."""
+
+    puan_turu: str = ""
+    min_puan: Optional[float] = None
+
+
+class KpssRequirements(BaseModel):
+    """İlan metninden çıkarılan başvuru şartları."""
+
+    requires_kpss: bool = False
+    exam: Literal["", "kpss", "ekpss"] = ""
+    merkezi_atama: bool = False
+    score_rules: List[KpssScoreRule] = Field(default_factory=list)
+    exam_years: List[int] = Field(default_factory=list)
+    gender: KpssGender = ""
+    #: Kadrolar kadın ve erkek adaylar için ayrı ayrı belirlenmiş.
+    gender_mixed: bool = False
+    min_age: Optional[int] = None
+    max_age: Optional[int] = None
+    #: "35 yaşından gün almamış": doğum gününün kendisi de kabul edilir.
+    max_age_inclusive: bool = False
+    education_levels: List[EducationLevel] = Field(default_factory=list)
+    #: Eğitim düzeyi ilanda yazmıyor, puan türünden çıkarıldı (P3 → lisans…).
+    education_inferred: bool = False
+    #: "Üst öğrenim mezunu olmamak": yalnızca belirtilen düzey kabul edilir.
+    higher_education_excluded: bool = False
+    fields: List[str] = Field(default_factory=list)
+    #: "" | "iliski_yok" (askerlikle ilişiği olmamak) | "yapmis" (askerliğini yapmış olmak)
+    military: str = ""
+    military_exempt_ok: bool = True
+    driving_licenses: List[str] = Field(default_factory=list)
+    #: Cinsiyete göre asgari boy (cm); "" anahtarı herkes için.
+    min_height_cm: Dict[str, int] = Field(default_factory=dict)
+    residence_cities: List[str] = Field(default_factory=list)
+    yds_min: Optional[float] = None
+    #: Şart anahtarı → ilandaki ifade (gerekçe olarak gösterilir).
+    evidence: Dict[str, str] = Field(default_factory=dict)
+
+
+class KpssCheck(BaseModel):
+    key: str
+    label: str
+    requirement: str = ""
+    status: KpssCheckStatus
+    message: str
+    evidence: str = ""
+
+
+class KpssEvaluation(BaseModel):
+    verdict: KpssVerdict
+    score: int = Field(ge=0, le=100)
+    summary: str
+    checks: List[KpssCheck] = Field(default_factory=list)
+    #: Karşılanmayan şartların açıklamaları ("şu kısmı karşılamıyorsunuz").
+    unmet: List[str] = Field(default_factory=list)
+    used_puan_turu: str = ""
+    used_puan: Optional[float] = None
+    requirements: KpssRequirements = Field(default_factory=KpssRequirements)
+
+
+class KpssJobView(BaseModel):
+    job: JobPostingView
+    evaluation: KpssEvaluation
+
+
+class KpssJobsResponse(BaseModel):
+    jobs: List[KpssJobView] = Field(default_factory=list)
+    counts: Dict[str, int] = Field(default_factory=dict)
+    has_scores: bool = False
+    missing: List[str] = Field(default_factory=list)
+    last_collect_at: str = ""
+
+
+class KpssCheckRequest(BaseModel):
+    """Yapıştırılan ilan / kadro metni (ör. ÖSYM tercih kılavuzu nitelikleri)."""
+
+    text: str = Field(min_length=10, max_length=20000)
+    title: str = Field(default="", max_length=300)
+    deadline: str = Field(default="", description="Son başvuru tarihi (YYYY-AA-GG); yaş hesabı için")
+
+
+class KpssCollectResponse(BaseModel):
+    fetched: int = 0
+    kpss_found: int = 0
+    inserted: int = 0
+    already_known: int = 0
+    #: Bu çekimde ayrıntısı (ilan metni, kadrolar) okunan ilan sayısı.
+    detailed: int = 0
+    errors: List[str] = Field(default_factory=list)
+    notes: List[str] = Field(default_factory=list)
+    live: bool = True
+    collected_at: str = ""

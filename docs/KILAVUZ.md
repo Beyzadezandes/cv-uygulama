@@ -8,7 +8,7 @@ Kurulum, yapılandırma ve teknik başvuru bilgileri. Genel tanıtım için [REA
 - [Elle kurulum (macOS / Linux)](#elle-kurulum-macos--linux-veya-betiksiz)
 - [Veri modelleri](#veri-modelleri) · [API uçları](#api-uçları)
 - [Güvenlik ve doğruluk kuralları](#güvenlik-ve-doğruluk-kuralları)
-- [Otomatik ilan toplama](#otomatik-ilan-toplama-ve-yapay-zekâ-destekli-seçim)
+- [Otomatik ilan toplama](#otomatik-ilan-toplama-ve-yapay-zekâ-destekli-seçim) · [KPSS atama](#kpss-atama)
 - [Proxy entegrasyonu](#proxy-entegrasyonu) · [Testler](#testler) · [Klasör düzeni](#klasör-düzeni)
 - [Google ve LinkedIn ile giriş](#google-ve-linkedin-ile-giriş) · [Dil modeli](#dil-modeli-ilana-özel-cvnin-yapay-zekâyla-yazılması)
 - [E-posta gelen kutusu](#e-posta-gelen-kutusu-imap) · [Yayına alma](#yayına-alma-render--railway)
@@ -314,7 +314,7 @@ $env:SCRAPER_LIVE_ENABLED = 'true'; .\.venv\Scripts\python.exe -m jobmatch.sourc
 |---|---|---|
 | `jooble` | JSON API | Türkiye için en iyi seçenek; ücretsiz `JOOBLE_API_KEY` gerekir, yoksa atlanır |
 | `remotive`, `arbeitnow`, `remoteok` | JSON API | Anahtarsız; uzaktan/Avrupa ağırlıklı |
-| `kariyer_kapisi` | JSON API | Kamu ilanları (kariyerkapisi.gov.tr); anahtarsız. Başlıklar genel olduğundan `AUTO_COLLECT_QUERY=bilişim` gibi bir terim ekleyin |
+| `kariyer_kapisi` | JSON API | Kamu ilanları (kariyerkapisi.gov.tr); anahtarsız. Başlıklar genel olduğundan `AUTO_COLLECT_QUERY=bilişim` gibi bir terim ekleyin. KPSS sayfası ilanların ayrıntısını (ilan metni, kadrolar) da okur |
 | `kariyer.net`, `iskur`, `isin_olsun` | HTML | Sayfa yapısına bağlıdır; `robots.txt` izin vermezse çekilmez. Kariyer.net ve İŞKUR yalnızca başlık verir; bu ilanlar en fazla **inceleme**ye düşer |
 | `linkedin` | HTML | Varsayılan kapalı (`SCRAPER_ENABLE_LINKEDIN`); kullanım koşullarını kontrol edin |
 
@@ -410,6 +410,10 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 | `POST /proxy/{url}/validate` · `POST /proxy/health-check` | Tek proxy / tüm havuz sağlık kontrolü |
 | `POST /proxy/{url}/toggle` · `PATCH /proxy/settings` | Etkinlik, rotasyon stratejisi, doğrudan bağlantı izni |
 | `GET /health` · `GET /sources` | Sağlık durumu ve kaynak listesi |
+| `GET /kpss/profile` · `PUT /kpss/profile` | KPSS puanları ve başvuru şartı bilgileri (tüm alanlar isteğe bağlı; kullanıcıya özel) |
+| `GET /kpss/jobs` | Yalnızca KPSS / EKPSS isteyen ilanlar; her biri için karar, puan, şart listesi ve karşılanmayan şartların gerekçeleri (`?verdict=uygun\|kontrol\|uygun_degil`) |
+| `POST /kpss/collect` | Kariyer Kapısı'ndan kamu ilanlarını çeker, en çok 12 ilanın ayrıntısını okur, yalnızca KPSS isteyenleri kaydeder (kaynağın istek aralığına uyulur) |
+| `POST /kpss/check` | Yapıştırılan ilan / kadro metnini kaydetmeden değerlendirir (ör. ÖSYM tercih kılavuzu nitelikleri) |
 
 ## Güvenlik ve doğruluk kuralları
 
@@ -485,6 +489,75 @@ Eşikler `min_score` ve `review_score` ile belirlenir: puan `min_score` üstünd
    deterministik motorla (`deterministic-v1`) verilir; panelde hangi sağlayıcının kullanıldığı
    görünür.
 
+## KPSS atama
+
+Menüdeki **KPSS Atama** bölümü genel ilan akışından ayrıdır ve iki sayfadan oluşur.
+
+**KPSS ilanları** — Yalnızca KPSS (veya EKPSS) puanı isteyen kamu ilanları listelenir. Sayfa
+açıldığında son çekimin üzerinden 60 dakika geçtiyse Kariyer Kapısı API'sinden ilanlar kendiliğinden
+yenilenir; **Kamu ilanlarını yenile** düğmesiyle de çekilebilir. Kariyer Kapısı'nda iki arama yapılır
+("KPSS" araması ve tüm aktif ilanlar). Liste yanıtında başvuru şartları bulunmadığı için her
+yenilemede en çok 12 ilanın **ayrıntısı** da okunur (ilan detay sayfasının kullandığı
+`ilan/GetIlanPreviewPublic` ve `altilan/GetAltIlanInfoByIlanIdPublic` uçları: ilan metni, kadrolar,
+kontenjanlar ve "Değerleme puanı: KPSS (%100)" gibi değerleme aşamaları); önce "KPSS" aramasında
+çıkanlar okunur. Ayrıntısı okunan ilanın açıklamasına "İlan ayrıntısı (Kariyer Kapısı):" bölümü
+eklenir; ayrıntısı okunup KPSS istemediği görülen ilan hatırlanır ve yeniden istenmez. Yalnızca KPSS
+araması sonucunda gelen ya da metninde KPSS / EKPSS / merkezi atama geçen ilanlar kaydedilir.
+Kaynağın asgari istek aralığı (1 saat) dolmadan listeye ağdan çıkılmaz; `SCRAPER_LIVE_ENABLED=false`
+iken hiçbir dış istek atılmaz. Bu sayfanın kaydettiği ilanlar
+günlük düzende "incelenmeyi bekleyen" sayılmaz, yani otomatik çekimi durdurmaz.
+
+**KPSS bilgilerim** — Tüm alanlar isteğe bağlıdır:
+
+| Bilgi | Kullanıldığı şart | Boşsa |
+|---|---|---|
+| KPSS puanları (puan türü, puan, sınav yılı) | Puan türü, asgari puan, sınav yılı | "Bilgi eksik" |
+| Cinsiyet | "Yalnızca kadın / erkek adaylar", cinsiyete göre boy şartı | "Bilgi eksik" |
+| Doğum tarihi | Yaş (son başvuru tarihine göre) | "Bilgi eksik" |
+| Eğitim düzeyi, bölüm | Lisans / önlisans / ortaöğretim, "üst öğrenim mezunu olmamak", bölüm şartı | Ana CV'den okunur |
+| Askerlik durumu | "Askerlikle ilişiği olmamak", "askerliğini yapmış olmak" (erkek adaylar) | "Bilgi eksik" |
+| Sürücü belgesi | "B sınıfı sürücü belgesi" | Ana CV'den okunur |
+| Boy, ikamet ili, YDS / YÖKDİL | Güvenlik / zabıta boy şartı, "… ilinde ikamet", yabancı dil puanı | "Bilgi eksik" (YDS Ana CV'den) |
+
+Bilgiler kullanıcı hesabına özel saklanır (`app_settings` › `kpss_profile@<kullanıcı>`).
+Değerlendirme sunucuda kurallarla yapılır; dil modeline veya dışarıya gönderilmez. Ana CV yalnızca
+okunur, değiştirilmez.
+
+Aynı sayfadaki **İlan veya kadro metniyle kontrol et** kartına ÖSYM merkezi atama tercih
+kılavuzundaki kadro nitelikleri ya da bir kurum duyurusu yapıştırılabilir; metin kaydedilmez.
+
+### Şart sonuçları ve puan
+
+Her şart için dört sonuçtan biri gösterilir; ilandaki ilgili cümle gerekçe olarak alıntılanır:
+
+| Sonuç | Anlamı |
+|---|---|
+| Karşılıyorsunuz | Şart karşılanıyor |
+| Karşılamıyorsunuz | Şart karşılanmıyor (ör. "İlan yalnızca kadın adaylara açık; profilinizdeki cinsiyet: Erkek") |
+| Bilgi eksik | Profilde gereken bilgi yok |
+| Kontrol edin | Metin kesin karar için yeterli değil (ör. bölüm adı birebir eşleşmedi, kadrolar cinsiyete göre ayrılmış) |
+
+İlanın KPSS uygunluk puanı (0–100):
+
+- Karşılanmayan bir şart varsa ilan **Uygun değilsiniz** olarak işaretlenir (puan 0).
+- Asgari puan biliniyorsa: `60 + (puanınız − asgari puan) × 2` (en çok 100).
+- Asgari puan yazmıyorsa puanınızın kendisi (50–100 arasına sıkıştırılır); puan girilmemişse 50.
+- Bilgisi eksik her şart 8, kontrol gerektiren her şart 5 puan düşürür (en az 10).
+
+Puan türü ilanda yazmıyorsa eğitim düzeyine göre olağan tür varsayılır (lisans → P3, önlisans → P93,
+ortaöğretim → P94) ve sonuç "Kontrol edin" olur.
+
+### Sınırlar
+
+- Şartlar ilan metninden kurallarla okunur; başvurmadan önce ilanın tamamını kurumun sayfasından okuyun.
+  Ayrıntısı henüz okunmamış Kariyer Kapısı ilanlarında yalnızca liste bilgisi (başlık, kurum, ilan
+  türü, tarihler) bulunduğundan çoğu zaman yalnızca KPSS şartı görünür ve ilan "Kontrol edin" olarak
+  işaretlenir; sonraki yenilemelerde ayrıntısı okunur.
+- Kariyer Kapısı API'si yurt dışı bağlantıları kesebilir; bu durumda ilanlar ve ayrıntıları
+  alınamaz, sayfada uyarı gösterilir.
+- ÖSYM merkezi atama (KPSS tercih) kılavuzları PDF olarak yayımlanır ve bir API'si yoktur; kadro
+  niteliklerini **İlan veya kadro metniyle kontrol et** kartına yapıştırarak değerlendirin.
+
 ## Proxy entegrasyonu
 
 | Yetenek | Nerede |
@@ -550,13 +623,15 @@ Webshare hesabındaki proxy listesi sisteme iki kanaldan bağlanabilir:
 .venv/bin/python -m pytest        # Windows: .\.venv\Scripts\python.exe -m pytest
 ```
 
-379 test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
+416 test: yetenlik taksonomisi, deep link normalizasyonu, yerel/CrowdAI analiz ve halüsinasyon
 denetimi, Ana CV bütünlüğü, grounding kayıtları, proxy havuzu (normalizasyon, rotasyon
 stratejileri, doğrulama, kalıcılık, IP sızıntısı koruması), otomatik toplama yaşam döngüsü ve
 seçim mantığı (eşik kovaları, uydurma koruması, `skipped` işaretleme), içerik tekilleştirme,
 uçtan uca API + onay akışı, CV dosya biçimleri (TXT kodlamaları, Word şablon öğeleri, ODT, RTF,
 şifreli PDF), Kariyer Kapısı Kariyer Özeti ve PDF üretimi (Türkçe karakter, önizleme/indirme,
-yeniden başlatma sonrası erişim, yol güvenliği, silme). Testlerde yalnızca sentetik veri kullanılır.
+yeniden başlatma sonrası erişim, yol güvenliği, silme), KPSS şart çıkarma ve uygunluk değerlendirmesi
+(cinsiyet, yaş, puan türü, asgari puan, sınav yılı, eğitim, bölüm, askerlik, ehliyet, boy, ikamet, YDS,
+EKPSS), Kariyer Kapısı ilan ayrıntısı okuma ve KPSS uçları. Testlerde yalnızca sentetik veri kullanılır.
 
 ## Klasör düzeni
 
@@ -570,7 +645,7 @@ cv-uygulama/
 │   ├── demo_data.py           Demo Ana CV ve demo ilanlar
 │   ├── api/
 │   │   ├── dependencies.py    Paylaşılan depo, scraper, toplayıcı, özet zamanlayıcısı
-│   │   └── routers/           jobs, analysis, automation, tailoring, approval,
+│   │   └── routers/           jobs, kpss, analysis, automation, tailoring, approval,
 │   │                          digest, logs, base_cv, generated_cvs, system
 │   ├── core/
 │   │   ├── config.py          Ortam değişkeni ayarları (.env)
@@ -591,6 +666,9 @@ cv-uygulama/
 │   │   ├── api_sources.py     JSON API kaynakları (Jooble, Remotive, Arbeitnow, RemoteOK, Kariyer Kapısı)
 │   │   ├── proxy_pool.py      Proxy havuzu: sağlık kontrolü, rotasyon, cooldown, maskeleme
 │   │   └── deep_links.py      Başvuru bağlantısı normalizasyonu
+│   ├── kpss/
+│   │   ├── requirements.py    İlan metninden KPSS şartlarını çıkarır (puan türü, yaş, cinsiyet…)
+│   │   └── eligibility.py     Şartları KPSS bilgileri + Ana CV ile karşılaştırır ve puanlar
 │   ├── automation/
 │   │   ├── collector.py       Periyodik toplama: çek → analiz et → seç
 │   │   ├── selection.py       CV'ye uygunluğa göre seçim (seçildi / inceleme / elendi)

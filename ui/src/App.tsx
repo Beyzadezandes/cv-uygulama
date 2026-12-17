@@ -5,6 +5,8 @@ import FindJobs from './components/jobs/FindJobs'
 import ReviewJobs from './components/jobs/ReviewJobs'
 import PickedJobs from './components/jobs/PickedJobs'
 import JobPeek from './components/jobs/JobPeek'
+import KpssJobs from './components/kpss/KpssJobs'
+import KpssProfileEditor from './components/kpss/KpssProfileEditor'
 import TopNav, { type NavGroup } from './components/TopNav'
 import ReferenceCv from './components/ReferenceCv'
 import Studio from './components/Studio'
@@ -44,6 +46,8 @@ type SectionKey =
   | 'find'
   | 'review'
   | 'picked'
+  | 'kpss'
+  | 'kpssprofil'
   | 'basecv'
   | 'studio'
   | 'cvs'
@@ -63,6 +67,13 @@ const NAV_GROUPS: NavGroup<SectionKey>[] = [
       { key: 'find', label: 'İlan bul', hint: 'Kaynak seçimi, ilan çekme ve puanlama' },
       { key: 'review', label: 'İncele & seç', hint: 'İlanları tek tek okuyun; seçin veya geçin' },
       { key: 'picked', label: 'Seçtiğim ilanlar', hint: 'Seçtiğiniz ilanlar ve CV üretimi' },
+    ],
+  },
+  {
+    title: 'KPSS Atama',
+    items: [
+      { key: 'kpss', label: 'KPSS ilanları', hint: 'KPSS puanı isteyen kamu ilanları ve uygunluğunuz' },
+      { key: 'kpssprofil', label: 'KPSS bilgilerim', hint: 'KPSS puanları ve başvuru şartı bilgileri' },
     ],
   },
   {
@@ -712,6 +723,19 @@ function Workspace({
             onStartReview={() => setSection('review')}
           />
         )}
+
+        {section === 'kpss' && (
+          <KpssJobs
+            offline={offline}
+            onOpenJob={openPeek}
+            onPick={pickJob}
+            onGenerate={selectJob}
+            onGoProfile={() => setSection('kpssprofil')}
+            onJobsChanged={reloadJobs}
+          />
+        )}
+
+        {section === 'kpssprofil' && <KpssProfileEditor offline={offline} onGoJobs={() => setSection('kpss')} />}
 
         {section === 'basecv' && (
           <ReferenceCv baseCv={baseCv} onChange={setBaseCv} onSaved={reloadJobs} />

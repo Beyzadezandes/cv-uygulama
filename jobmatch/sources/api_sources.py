@@ -130,6 +130,10 @@ class ApiSource:
     #: Kaynak "istek sınırı aşıldı" (HTTP 429) dediğinde yeniden denemeden önce beklenen süre.
     #: Günlük kotası olan kaynaklarda (Jooble) uzun tutulur; kota dolunca boşuna istek atılmaz.
     rate_limit_cooldown_seconds: float = 3600
+    #: İlan detayı (isteğe bağlı): ham ilandan detay istekleri ve yanıtlardan açıklama metni.
+    #: Liste yanıtı başvuru şartlarını içermeyen kaynaklar (Kariyer Kapısı) için kullanılır.
+    detail_requests: Optional[Callable[[RawJob], List[Dict[str, Any]]]] = None
+    detail_text: Optional[Callable[[List[Any]], str]] = None
     kind: str = field(default="api", init=False)
 
     def is_configured(self, api_key: str = "") -> bool:
@@ -358,6 +362,87 @@ def _kariyer_kapisi_parse(payload: Any, query: str, limit: int, today: Optional[
     return jobs[: max(limit, 0) or len(jobs)]
 
 
+KARIYER_KAPISI_PREVIEW = "https://api.kariyerkapisi.gov.tr/api/ilan/GetIlanPreviewPublic"
+KARIYER_KAPISI_SUB_POSTINGS = "https://api.kariyerkapisi.gov.tr/api/altilan/GetAltIlanInfoByIlanIdPublic"
+#: Zenginleştirilmiş açıklamada detay bölümünün başlığı (detayın okunduğunu gösterir).
+DETAIL_MARKER = "İlan ayrıntısı (Kariyer Kapısı):"
+MAX_DETAIL_CHARS = 12000
+
+_BBCODE_ITEM = re.compile(r"\[\*\]", re.IGNORECASE)
+_BBCODE_TAG = re.compile(r"\[/?(?:b|i|u|s|left|right|center|justify|quote|code|list|url|email|img|color|size|font|table|tr|td|th|hr|br)(?:=[^\]]*)?\]", re.IGNORECASE)
+
+
+def bbcode_to_text(value: Any) -> str:
+    """Kariyer Kapısı ilan metni (BBCode + HTML) → satırları korunan düz metin."""
+    raw = str(value or "")
+    if not raw.strip():
+        return ""
+    raw = _BBCODE_ITEM.sub("\n• ", raw)
+    raw = re.sub(r"\[br\s*/?\]", "\n", raw, flags=re.IGNORECASE)
+    raw = _BBCODE_TAG.sub(" ", raw)
+    if "<" in raw and ">" in raw:
+        raw = re.sub(r"<\s*(?:br|/p|/li|/div|/tr|/h\d)\s*/?>", "\n", raw, flags=re.IGNORECASE)
+        raw = BeautifulSoup(raw, "html.parser").get_text(" ")
+    lines = [" ".join(line.split()) for line in raw.replace("\r", "\n").split("\n")]
+    return "\n".join(line for line in lines if line)
+
+
+def _kariyer_kapisi_guid(raw: RawJob) -> str:
+    external = str(raw.get("external_id") or "")
+    return external.split(":", 1)[1] if external.startswith("kariyer_kapisi:") else ""
+
+
+def _kariyer_kapisi_detail_requests(raw: RawJob) -> List[Dict[str, Any]]:
+    """Kariyer Kapısı ilan detay sayfasının (IlanDetay?i=…) kendisinin çağırdığı iki uç."""
+    guid = _kariyer_kapisi_guid(raw)
+    if not guid:
+        return []
+    headers = {"Referer": f"{KARIYER_KAPISI_DETAIL}{guid}", "Origin": "https://kariyerkapisi.gov.tr"}
+    body = {"ilanGuid": guid}
+    return [
+        {"method": "POST", "url": KARIYER_KAPISI_PREVIEW, "json_body": body, "headers": headers},
+        {"method": "POST", "url": KARIYER_KAPISI_SUB_POSTINGS, "json_body": body, "headers": headers},
+    ]
+
+
+def _kariyer_kapisi_detail_text(payloads: List[Any]) -> str:
+    """İlan metni + alt ilanlar (kadro, kontenjan, değerleme aşamaları) → tek açıklama metni."""
+    preview = payloads[0] if payloads and isinstance(payloads[0], dict) else {}
+    subs = payloads[1] if len(payloads) > 1 and isinstance(payloads[1], list) else []
+    parts: List[str] = []
+    main_text = bbcode_to_text(preview.get("ilanMetni"))
+    if main_text:
+        parts.append(main_text)
+    for item in subs:
+        if not isinstance(item, dict):
+            continue
+        head = _text(item.get("ilanBaslik"))
+        unvan = _text(item.get("unvan"))
+        title = " — ".join(part for part in (head, f"Unvan: {unvan}" if unvan else "") if part)
+        if title:
+            parts.append(f"Kadro: {title}")
+        body = bbcode_to_text(item.get("ilanMetni"))
+        if body:
+            parts.append(body)
+        quotas = [
+            f"{_text(q.get('il'))} ({_text(q.get('kontenjan'))})"
+            for q in item.get("kontenjanList") or []
+            if isinstance(q, dict) and _text(q.get("il"))
+        ]
+        if quotas:
+            parts.append("Kontenjan: " + ", ".join(quotas))
+        stages = [
+            f"{_text(stage.get('asamaAdi'))} (%{_text(stage.get('agirlik'))})"
+            for stage in item.get("degerlemeAsamaList") or []
+            if isinstance(stage, dict) and _text(stage.get("asamaAdi"))
+        ]
+        if stages:
+            parts.append("Değerleme puanı: " + " + ".join(stages))
+    if not parts:
+        return ""
+    return (DETAIL_MARKER + "\n" + "\n".join(parts))[:MAX_DETAIL_CHARS]
+
+
 API_SOURCES: Dict[str, ApiSource] = {
     "kariyer_kapisi": ApiSource(
         key="kariyer_kapisi",
@@ -369,6 +454,8 @@ API_SOURCES: Dict[str, ApiSource] = {
         # Kamu ilanları günde birkaç kez değişir; sorgu başına 1 saatte bir yeter.
         min_interval_seconds=3600,
         attribution="Kamu ilanları Kariyer Kapısı (T.C. Cumhurbaşkanlığı İK Ofisi) kaynaklıdır.",
+        detail_requests=_kariyer_kapisi_detail_requests,
+        detail_text=_kariyer_kapisi_detail_text,
     ),
     "jooble": ApiSource(
         key="jooble",

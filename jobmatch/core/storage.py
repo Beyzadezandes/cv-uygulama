@@ -287,7 +287,11 @@ CREATE INDEX IF NOT EXISTS idx_identities_user ON user_identities(user_id);
 USER_SCOPED_TABLES = ("base_cv", "job_analyses", "job_selections", "tailored_applications", "dispatch_logs")
 
 #: Kullanıcıya özel ayar anahtarları (``anahtar@kullanıcı`` olarak saklanır).
-USER_SCOPED_SETTINGS = frozenset({"email_digest", "email_digest_state", "imap", "imap_state"})
+USER_SCOPED_SETTINGS = frozenset({"email_digest", "email_digest_state", "imap", "imap_state", "kpss_profile"})
+
+#: KPSS sayfasının topladığı ilanların `query` değeri. Bu ilanlar günlük düzende
+#: "incelenmeyi bekleyen" sayılmaz: KPSS sayfasını açmak otomatik çekimi durdurmaz.
+KPSS_JOB_QUERY = "kpss"
 
 #: Eski veritabanlarına sonradan eklenen sütunlar: (tablo, sütun, tanım).
 #: `CREATE TABLE IF NOT EXISTS` var olan tabloya sütun eklemez; bu liste eksikleri tamamlar.
@@ -756,6 +760,10 @@ class Storage:
         for name in editable:
             value = (fields.get(name) or "").strip()
             if value and value != getattr(job, name):
+                # Detayla zenginleştirilmiş açıklama (liste metni + ilan ayrıntısı), aynı liste
+                # metniyle yeniden çekildiğinde kısa haline dönmez.
+                if name == "description" and getattr(job, name).startswith(value + "\n"):
+                    continue
                 changes[name] = value
         expires = (fields.get("expires_at") or "").strip()
         if expires and expires != job.expires_at:
@@ -853,9 +861,9 @@ class Storage:
         """`created_since` sonrası eklenen ve henüz hiçbir kullanıcının seç/geç demediği ilan sayısı."""
         with self._cursor() as cursor:
             row = cursor.execute(
-                "SELECT COUNT(*) FROM job_postings j WHERE j.is_demo = 0 AND j.created_at >= ? "
+                "SELECT COUNT(*) FROM job_postings j WHERE j.is_demo = 0 AND j.created_at >= ? AND j.query != ? "
                 "AND j.id NOT IN (SELECT job_id FROM job_picks WHERE decision IN ('picked', 'passed'))",
-                (created_since,),
+                (created_since, KPSS_JOB_QUERY),
             ).fetchone()
         return int(row[0] if row else 0)
 

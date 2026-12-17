@@ -39,6 +39,7 @@ from jobmatch.api.routers import (
     generated_cvs,
     inbox,
     jobs,
+    kpss,
     logs,
     system,
     tailoring,
@@ -172,7 +173,7 @@ def create_app() -> FastAPI:
     app.include_router(auth.router)
     app.include_router(notifications.router)
     signed_in = [Depends(require_user)]
-    for module in (jobs, analysis, tailoring, approval, logs, base_cv, system, automation, digest, generated_cvs, inbox, admin):
+    for module in (jobs, kpss, analysis, tailoring, approval, logs, base_cv, system, automation, digest, generated_cvs, inbox, admin):
         app.include_router(module.router, dependencies=signed_in)
 
     @app.exception_handler(CrowdAIError)

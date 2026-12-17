@@ -784,3 +784,125 @@ export interface InboxMessage {
   jobs_added: number
   created_at: string
 }
+
+// --------------------------------------------------------------------------- //
+// KPSS atama
+// --------------------------------------------------------------------------- //
+export type KpssGender = '' | 'kadin' | 'erkek'
+export type EducationLevel = '' | 'ortaogretim' | 'onlisans' | 'lisans' | 'yuksek_lisans' | 'doktora'
+export type MilitaryStatus = '' | 'yapildi' | 'muaf' | 'tecilli' | 'yapilmadi'
+export type KpssCheckStatus = 'uygun' | 'uygun_degil' | 'bilgi_eksik' | 'kontrol'
+export type KpssVerdict = 'uygun' | 'uygun_degil' | 'kontrol'
+
+export interface KpssScore {
+  /** P3, P93, P94, P121, EKPSS… */
+  puan_turu: string
+  puan: number
+  yil: number | null
+}
+
+export interface KpssProfile {
+  scores: KpssScore[]
+  gender: KpssGender
+  /** YYYY-AA-GG */
+  birth_date: string
+  education_level: EducationLevel
+  graduation_field: string
+  military_status: MilitaryStatus
+  /** "B", "C"…; "YOK" = sürücü belgem yok */
+  driving_licenses: string[]
+  height_cm: number | null
+  residence_city: string
+  yds_score: number | null
+  updated_at: string
+}
+
+export interface KpssCvFacts {
+  education_level: EducationLevel
+  fields: string[]
+  driving_licenses: string[]
+  yds_score: number | null
+  notes: string[]
+}
+
+export interface KpssProfileView {
+  profile: KpssProfile
+  cv: KpssCvFacts
+  effective_education_level: EducationLevel
+  missing: string[]
+}
+
+export interface KpssScoreRule {
+  puan_turu: string
+  min_puan: number | null
+}
+
+export interface KpssRequirements {
+  requires_kpss: boolean
+  exam: '' | 'kpss' | 'ekpss'
+  merkezi_atama: boolean
+  score_rules: KpssScoreRule[]
+  exam_years: number[]
+  gender: KpssGender
+  gender_mixed: boolean
+  min_age: number | null
+  max_age: number | null
+  max_age_inclusive: boolean
+  education_levels: EducationLevel[]
+  education_inferred: boolean
+  higher_education_excluded: boolean
+  fields: string[]
+  military: string
+  military_exempt_ok: boolean
+  driving_licenses: string[]
+  min_height_cm: Record<string, number>
+  residence_cities: string[]
+  yds_min: number | null
+  evidence: Record<string, string>
+}
+
+export interface KpssCheck {
+  key: string
+  label: string
+  requirement: string
+  status: KpssCheckStatus
+  message: string
+  evidence: string
+}
+
+export interface KpssEvaluation {
+  verdict: KpssVerdict
+  score: number
+  summary: string
+  checks: KpssCheck[]
+  unmet: string[]
+  used_puan_turu: string
+  used_puan: number | null
+  requirements: KpssRequirements
+}
+
+export interface KpssJobView {
+  job: JobPostingView
+  evaluation: KpssEvaluation
+}
+
+export interface KpssJobsResponse {
+  jobs: KpssJobView[]
+  counts: Record<KpssVerdict, number>
+  has_scores: boolean
+  missing: string[]
+  last_collect_at: string
+}
+
+export interface KpssCollectResponse {
+  fetched: number
+  kpss_found: number
+  inserted: number
+  already_known: number
+  /** Bu çekimde ayrıntısı (ilan metni, kadrolar) okunan ilan sayısı. */
+  detailed: number
+  errors: string[]
+  notes: string[]
+  live: boolean
+  collected_at: string
+}

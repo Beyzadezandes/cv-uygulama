@@ -13,7 +13,7 @@ yazar; başvuruyu yalnızca sizin onayınızla gönderir.
 ![FastAPI](https://img.shields.io/badge/FastAPI-SQLite-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React_19-TypeScript-61DAFB?logo=react&logoColor=black)
 ![Flutter](https://img.shields.io/badge/Flutter-Android_%7C_iOS-02569B?logo=flutter&logoColor=white)
-![Testler](https://img.shields.io/badge/testler-379_backend_%C2%B7_13_mobil-2E9E6E)
+![Testler](https://img.shields.io/badge/testler-416_backend_%C2%B7_13_mobil-2E9E6E)
 
 </div>
 
@@ -31,6 +31,7 @@ yazar; başvuruyu yalnızca sizin onayınızla gönderir.
 | **Günlük düzen** | Bugünün ilanlarının hepsi incelenmeden yeni otomatik çekim yapılmaz. Gece 00:00'da (İstanbul) seçilmemiş eski ilanlar temizlenir, yenileri çekilir. **Yeni ilan çek** düğmesiyle istediğiniz an çekebilirsiniz. |
 | **Süre kontrolü** | Son başvuru tarihi geçmiş ilanlar hiç çekilmez; kayıtlı ilanlar "Süresi geçmiş" ya da "Eski olabilir" olarak işaretlenir. |
 | **Uyum puanı** | Her ilan Ana CV'nize göre 0–100 arası puanlanır; eşleşen ve eksik yetkinlikler ayrı ayrı gösterilir. |
+| **KPSS atama** | Ayrı bir bölümde yalnızca KPSS (veya EKPSS) puanı isteyen kamu ilanları listelenir; Kariyer Kapısı'ndan otomatik çekilir. Puan türü, asgari puan, sınav yılı, cinsiyet, yaş, eğitim düzeyi, bölüm, askerlik, sürücü belgesi, boy, ikamet ve YDS şartları KPSS bilgileriniz ve Ana CV'nizle karşılaştırılır; karşılamadığınız şart gerekçesiyle söylenir (ör. "İlan yalnızca kadın adaylara açık; profilinizdeki cinsiyet: Erkek"). KPSS puanı girmek isteğe bağlıdır; ÖSYM tercih kılavuzundaki kadro nitelikleri yapıştırılarak da kontrol edilebilir. |
 | **İlan seç** | İlanlar tek tek, büyük ve okunaklı gelir; klavyeyle **Seç / Geç**. Seçtikleriniz ayrı bir sayfada toplanır. |
 | **Türkçeye çevir** | Yabancı dildeki ilanlar tek tıkla Türkçeye çevrilir; çeviri saklanır. |
 | **İlana özel CV** | Özet ve kapak yazısını dil modeli yazar, CV gövdesi Ana CV'den kurulur. Ana CV'de olmayan bir yetkinlik çıkarsa sonuç reddedilir. |

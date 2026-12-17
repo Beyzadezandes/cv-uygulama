@@ -37,6 +37,12 @@ import type {
   JobPostingView,
   PickDecision,
   JobSelection,
+  KpssCollectResponse,
+  KpssEvaluation,
+  KpssJobsResponse,
+  KpssProfile,
+  KpssProfileView,
+  KpssVerdict,
   ProxyOverview,
   ScrapeResponse,
   ScrapeRunView,
@@ -167,6 +173,17 @@ export const api = {
     return request<JobPostingView[]>(`/jobs?${params.toString()}`)
   },
   getJob: (jobId: string) => request<JobDetail>(`/jobs/${jobId}`),
+  // --- KPSS atama ----------------------------------------------------- //
+  kpssProfile: () => request<KpssProfileView>('/kpss/profile'),
+  saveKpssProfile: (profile: Omit<KpssProfile, 'updated_at'>) =>
+    request<KpssProfileView>('/kpss/profile', { method: 'PUT', body: JSON.stringify(profile) }),
+  kpssJobs: (verdict?: KpssVerdict) => request<KpssJobsResponse>(`/kpss/jobs${query({ verdict })}`),
+  /** Kariyer Kapısı'ndan KPSS ilanlarını çeker (kaynağın istek aralığına uyulur). */
+  collectKpss: () => request<KpssCollectResponse>('/kpss/collect', { method: 'POST' }),
+  /** Yapıştırılan ilan / kadro metnini kaydetmeden değerlendirir. */
+  checkKpssText: (payload: { text: string; title?: string; deadline?: string }) =>
+    request<KpssEvaluation>('/kpss/check', { method: 'POST', body: JSON.stringify(payload) }),
+
   pickJob: (jobId: string, decision: PickDecision) =>
     request<JobPostingView>(`/jobs/${encodeURIComponent(jobId)}/pick`, {
       method: 'PUT',
