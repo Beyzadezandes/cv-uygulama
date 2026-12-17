@@ -180,8 +180,9 @@ durur. Bu tarayıcıda hiç giriş yapılmadıysa kart **Kayıt ol** sekmesiyle 
 oturum kendiliğinden açılır. Google ve LinkedIn düğmeleri her zaman görünür; sunucuda anahtarları
 yoksa pasif görünürler.
 
-**Karşılama:** her girişten ya da kayıttan (e-posta, Google, LinkedIn) sonra kristal K açılış
-animasyonu oynar (ayak izleri yedi taşa basar, yıldızdan kapı silüeti açılır, K parçalanıp yeni
+**Karşılama:** her girişten ya da kayıttan (e-posta, Google, LinkedIn) sonra ve oturum açıkken
+her sayfa yüklemesinde (yenileme dahil) kristal K açılış animasyonu oynar; yalnızca yönetici
+adresinden (`#/yonetim`) girişin hemen ardından doğrudan Yönetim Paneli açılır (ayak izleri yedi taşa basar, yıldızdan kapı silüeti açılır, K parçalanıp yeni
 ışıkta yeniden kurulur). Hesabın ilk
 girişinde ardından 4 adımlı rehber açılır: *Ana CV yükle → Otomatik ilan toplama → Eşleştirme & seçim → İnsan onayı &
 ATS PDF*. **Geç** animasyonu, **Rehberi Atla** rehberi atlar; **Ana Sayfaya Başla** Genel Bakış'ı

@@ -41,9 +41,9 @@ const DOOR_IN = STAR_GROW + 0.6
 const DOOR_OPEN = DOOR_IN + 0.35
 const DOOR_OPEN_END = DOOR_OPEN + 0.7
 const CRACK = DOOR_OPEN_END
-const CRACK_SPREAD = 0.45
+const CRACK_SPREAD = 0.7
 const EXPLODE = CRACK + CRACK_SPREAD
-const RETURN_START = EXPLODE + 1.3
+const RETURN_START = EXPLODE + 1.6
 const RETURN_STAGGER = 0.35
 const RETURN_DUR = 0.85
 const LAND = RETURN_START + RETURN_STAGGER + RETURN_DUR
@@ -55,8 +55,8 @@ const FINAL = LAND + 0.8
 const STIFFNESS = 260
 const DAMPING = 15
 const IMPULSE = 520
-const SHARD_DRAG = 2.2
-const SHARD_GRAVITY = 900
+const SHARD_DRAG = 2.4
+const SHARD_GRAVITY = 260
 
 /** Yıldızın açılıştaki büyüklüğü (logodakine göre) ve kapı silüeti ölçüleri. */
 const STAR_BIG = 1.75
@@ -482,6 +482,7 @@ export default function IntroCanvas({
     const kCenter: Pt = [VIEW.x + VIEW.w / 2, VIEW.y + VIEW.h / 2]
     const origin: Pt = [STAR.cx, STAR.cy]
     const floorY = VIEW.y + VIEW.h - 6
+    const burstCenter: Pt = [(kCenter[0] * 2 + origin[0]) / 3, (kCenter[1] * 2 + origin[1]) / 3]
 
     // ---- Kırılma: çatlak deseni çarpma noktasından (kapı) yayılır
     const shards: Shard[] = []
@@ -489,18 +490,21 @@ export default function IntroCanvas({
       const minArea = index === STAR_INDEX ? 2600 : index === 0 || index === ALL_SHAPES.length - 1 ? 2300 : 1700
       for (const poly of fracture([...shape.points], origin, minArea)) {
         const c = centroid(poly)
-        const dx0 = c[0] - origin[0]
-        const dy0 = c[1] - origin[1]
+        // Parçalar K'nin merkezinden her yöne saçılır (kapının olduğu üst sağ biraz daha güçlü);
+        // hız, parçalar ekranda kalıp kırılma net görünecek şekilde sınırlıdır.
+        const dx0 = c[0] - burstCenter[0]
+        const dy0 = c[1] - burstCenter[1]
         const dist = Math.hypot(dx0, dy0) || 1
-        const angle = Math.atan2(dy0, dx0) + (Math.random() - 0.5) * 0.6
-        const speed = 380 + 1700 * Math.exp(-dist / 650) + Math.random() * 320
+        const angle = Math.atan2(dy0, dx0) + (Math.random() - 0.5) * 0.9
+        const nearDoor = Math.exp(-Math.hypot(c[0] - origin[0], c[1] - origin[1]) / 500)
+        const speed = 200 + 480 * Math.min(1, dist / 420) + 320 * nearDoor + Math.random() * 220
         const mass = Math.sqrt(area(poly))
         shards.push({
           sprite: index,
           poly,
           c,
           vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 260 * Math.random(),
+          vy: Math.sin(angle) * speed - 140 * Math.random(),
           vz: (Math.random() - 0.4) * 1.3,
           spin: ((Math.random() - 0.5) * 9 * 60) / Math.max(30, mass),
           flip: (Math.random() - 0.5) * 16,
@@ -757,7 +761,8 @@ export default function IntroCanvas({
     }
 
     /** Ortamın gece moduna geçişi (0: Pearl Sand, 1: Slate gece). */
-    const environment = (t: number) => (t < EXPLODE ? 0 : easeInOut((t - EXPLODE) / 1.1))
+    // Gece hızla gelir: beyaz cam parçaları koyu zeminde kırılma anından itibaren seçilir.
+    const environment = (t: number) => (t < EXPLODE ? 0 : easeOut((t - EXPLODE) / 0.45))
 
     const drawWholeK = (t: number, idle: number, tiltX: number, tiltY: number, sway: number) => {
       // idle: 0 → durağan, 1 → K kendi hareketiyle yaşar
@@ -961,11 +966,12 @@ export default function IntroCanvas({
         // ilk anlarda kısa parlama ve şok dalgası
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
         const [ox, oy] = toScreen(L0, origin)
-        if (te < 0.22) {
-          const flash = 1 - te / 0.22
-          const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, Math.max(width, height) * 0.6)
-          g.addColorStop(0, `rgba(255,255,255,${(0.85 * flash).toFixed(3)})`)
-          g.addColorStop(0.2, `rgba(234,248,248,${(0.35 * flash).toFixed(3)})`)
+        // kısa ve yerel parlama: parçaları örtmez
+        if (te < 0.16) {
+          const flash = 1 - te / 0.16
+          const g = ctx.createRadialGradient(ox, oy, 0, ox, oy, Math.max(width, height) * 0.35)
+          g.addColorStop(0, `rgba(255,255,255,${(0.45 * flash).toFixed(3)})`)
+          g.addColorStop(0.25, `rgba(234,248,248,${(0.12 * flash).toFixed(3)})`)
           g.addColorStop(1, 'rgba(234,248,248,0)')
           ctx.fillStyle = g
           ctx.fillRect(0, 0, width, height)

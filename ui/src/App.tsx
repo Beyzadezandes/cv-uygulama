@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Dashboard from './components/Dashboard'
-import Welcome, { introSeenKey, markIntroOnSignIn, takeIntroOnSignIn, clearIntroOnSignIn } from './components/intro/Welcome'
+import Welcome, { introSeenKey, skipIntroOnce, takeSkipIntro, clearIntroOnSignIn } from './components/intro/Welcome'
 import FindJobs from './components/jobs/FindJobs'
 import ReviewJobs from './components/jobs/ReviewJobs'
 import PickedJobs from './components/jobs/PickedJobs'
@@ -18,7 +18,7 @@ import AdminPanel from './components/AdminPanel'
 import SettingsTabs from './components/SettingsTabs'
 import EmailPrompt, { EMAIL_DIGEST_ANCHOR } from './components/EmailPrompt'
 import Account, { ROLE_LABELS } from './components/Account'
-import Login from './components/Login'
+import Login, { ADMIN_LOGIN_HASH } from './components/Login'
 import AdminGate from './components/AdminGate'
 import NotificationBell from './components/NotificationBell'
 import StepProgress, { type WorkflowStep } from './components/StepProgress'
@@ -212,22 +212,10 @@ function Workspace({
     window.history.pushState({ kz: 'app' }, '', '#/overview')
   }, [user, onUserChange])
   const [refreshKey, setRefreshKey] = useState(0)
-  // Karşılama (kristal K açılışı + 4 adımlı rehber): kullanıcı başına ilk girişte bir kez.
-  // Girişten hemen sonra açılış animasyonu oynar; rehber yalnızca ilk girişte gösterilir.
-  const [welcome, setWelcome] = useState(() => {
-    const justSignedIn = takeIntroOnSignIn()
-    if (adminMode) {
-      // Yönetici adresinden giriş: açılış oynamaz; işaret de silinir ki yönetici modundan
-      // çıkınca ya da sayfa yenilenince animasyon beklenmedik anda başlamasın.
-      clearIntroOnSignIn()
-      return false
-    }
-    try {
-      return justSignedIn || !localStorage.getItem(introSeenKey(user.id))
-    } catch {
-      return justSignedIn
-    }
-  })
+  // Karşılama (kristal K açılışı + 4 adımlı rehber): açılış animasyonu her sayfa
+  // yüklemesinde ve girişten sonra oynar; rehber kullanıcı başına yalnızca ilk girişte gösterilir.
+  // Tek istisna: yönetici adresinden (#/yonetim) girişin hemen ardından doğrudan panel açılır.
+  const [welcome, setWelcome] = useState(() => !takeSkipIntro())
   const [introOnly, setIntroOnly] = useState(() => {
     try {
       return !!localStorage.getItem(introSeenKey(user.id))
@@ -867,7 +855,7 @@ export default function App() {
       <Login
         offline={offline}
         onSignedIn={(signedIn) => {
-          markIntroOnSignIn()
+          if (window.location.hash.startsWith(ADMIN_LOGIN_HASH)) skipIntroOnce()
           setOffline(false)
           setUser(signedIn)
         }}

@@ -23,6 +23,25 @@ export function takeIntroOnSignIn(): boolean {
     return false
   }
 }
+/** Yönetici adresinden giriş: bir sonraki yüklemede açılış atlanır (yalnızca bir kez). */
+const SKIP_INTRO_KEY = 'kariyerizi:skip-intro'
+export function skipIntroOnce() {
+  try {
+    sessionStorage.setItem(SKIP_INTRO_KEY, '1')
+  } catch {
+    /* yok say */
+  }
+}
+export function takeSkipIntro(): boolean {
+  try {
+    const skip = sessionStorage.getItem(SKIP_INTRO_KEY) === '1'
+    // StrictMode başlatıcıyı iki kez çağırabilir; silme bir sonraki turda yapılır.
+    if (skip) window.setTimeout(() => sessionStorage.removeItem(SKIP_INTRO_KEY), 0)
+    return skip
+  } catch {
+    return false
+  }
+}
 export function clearIntroOnSignIn() {
   try {
     sessionStorage.removeItem(PLAY_INTRO_KEY)
