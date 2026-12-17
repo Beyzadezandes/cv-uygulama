@@ -253,6 +253,14 @@ def backup(storage: Storage = Depends(get_storage)) -> AdminMaintenanceResult:
     return AdminMaintenanceResult(message=f"Yedek alındı: {target.name}", backup=item)
 
 
+@router.post("/smtp-test", response_model=AdminMaintenanceResult, summary="SMTP bağlantısını dener (e-posta göndermez)")
+def smtp_test() -> AdminMaintenanceResult:
+    from jobmatch.automation.dispatch import check_smtp
+
+    ok, message = check_smtp()
+    return AdminMaintenanceResult(ok=ok, message=message)
+
+
 @router.post("/vacuum", response_model=AdminMaintenanceResult, summary="Veritabanını sıkıştırır (VACUUM)")
 def vacuum(storage: Storage = Depends(get_storage)) -> AdminMaintenanceResult:
     before = sum(_db_sizes(storage))

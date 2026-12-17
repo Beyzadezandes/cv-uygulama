@@ -31,7 +31,6 @@ function UploadStep({ baseCv, onBaseCvChange }: { baseCv: BaseCV; onBaseCvChange
   const [drag, setDrag] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [draft, setDraft] = useState<{ cv: BaseCV; file: string } | null>(null)
   const own = hasOwnCv(baseCv)
 
   const read = async (file: File | undefined) => {
@@ -43,26 +42,15 @@ function UploadStep({ baseCv, onBaseCvChange }: { baseCv: BaseCV; onBaseCvChange
     setBusy(true)
     setError(null)
     try {
-      setDraft({ cv: await api.uploadBaseCV(file), file: file.name })
+      const parsed = await api.uploadBaseCV(file)
+      // Rehberde yalnızca henüz Ana CV yokken yükleme yapılır: CV okunur okunmaz hesaba kaydedilir,
+      // kullanıcı rehberi kapatsa ya da çıkış yapsa da tekrar yüklemesi gerekmez.
+      onBaseCvChange(await api.updateBaseCV({ ...parsed, is_reference: true }))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Dosya okunamadı.')
     } finally {
       setBusy(false)
       if (input.current) input.current.value = ''
-    }
-  }
-
-  const save = async () => {
-    if (!draft) return
-    setBusy(true)
-    setError(null)
-    try {
-      onBaseCvChange(await api.updateBaseCV({ ...draft.cv, is_reference: true }))
-      setDraft(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Kaydedilemedi.')
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -98,39 +86,6 @@ function UploadStep({ baseCv, onBaseCvChange }: { baseCv: BaseCV; onBaseCvChange
             </div>
           </div>
         </div>
-      ) : draft ? (
-        <div className="wiz-draft">
-          <div className="wiz-draft-head">
-            <strong>“{draft.file}” okundu</strong>
-            <span className="small muted">Henüz kaydedilmedi</span>
-          </div>
-          <dl className="wiz-draft-grid">
-            <div>
-              <dt>Ad</dt>
-              <dd>{draft.cv.full_name || '—'}</dd>
-            </div>
-            <div>
-              <dt>Deneyim</dt>
-              <dd>{draft.cv.experience.length}</dd>
-            </div>
-            <div>
-              <dt>Eğitim</dt>
-              <dd>{draft.cv.education.length}</dd>
-            </div>
-            <div>
-              <dt>Yetkinlik</dt>
-              <dd>{draft.cv.skills.length}</dd>
-            </div>
-          </dl>
-          <div className="row">
-            <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void save()}>
-              Referans Ana CV olarak kaydet
-            </button>
-            <button className="btn" type="button" disabled={busy} onClick={() => setDraft(null)}>
-              Vazgeç
-            </button>
-          </div>
-        </div>
       ) : (
         <>
           <label
@@ -150,7 +105,7 @@ function UploadStep({ baseCv, onBaseCvChange }: { baseCv: BaseCV; onBaseCvChange
             <span className="wiz-drop-icon" aria-hidden="true">
               ⬆
             </span>
-            <strong>{busy ? 'Okunuyor…' : 'CV dosyanızı sürükleyip bırakın ya da seçin'}</strong>
+            <strong>{busy ? 'Okunuyor ve kaydediliyor…' : 'CV dosyanızı sürükleyip bırakın ya da seçin'}</strong>
             <span className="small muted">.pdf · .docx · .odt · .rtf · .txt · Kariyer Kapısı TXT dökümü</span>
           </label>
           <div className="wiz-alt">

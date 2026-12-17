@@ -167,6 +167,12 @@ export default function AdminPanel({
     })
 
   const backup = () => run('backup', () => api.adminBackup())
+  const smtpTest = () =>
+    run('smtp', async () => {
+      const result = await api.adminSmtpTest()
+      if (!result.ok) throw new Error(result.message)
+      return result
+    })
   const vacuum = () =>
     run('vacuum', async () => {
       const result = await api.adminVacuum()
@@ -294,7 +300,7 @@ export default function AdminPanel({
   )
 
   const maintenanceCard = (
-        <Card title="Bakım" subtitle="Veritabanı yedeği, sıkıştırma ve demo temizliği">
+        <Card title="Bakım" subtitle="Veritabanı yedeği, e-posta bağlantı testi, sıkıştırma ve demo temizliği">
           <div className="admin-actions">
             <div className="admin-action">
               <div>
@@ -303,6 +309,15 @@ export default function AdminPanel({
               </div>
               <button className="btn btn-sm btn-primary" type="button" disabled={busy !== null || offline} onClick={backup}>
                 {busy === 'backup' ? <Spinner /> : <IconDatabase />} Yedek al
+              </button>
+            </div>
+            <div className="admin-action">
+              <div>
+                <strong>E-posta bağlantısını dene</strong>
+                <p className="small muted">SMTP sunucusuna bağlanıp giriş yapar; e-posta göndermez.</p>
+              </div>
+              <button className="btn btn-sm" type="button" disabled={busy !== null || offline} onClick={smtpTest}>
+                {busy === 'smtp' ? <Spinner /> : <IconRefresh />} Dene
               </button>
             </div>
             <div className="admin-action">

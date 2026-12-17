@@ -16,7 +16,7 @@ import smtplib
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import httpx
@@ -64,6 +64,34 @@ def build_email(
             filename="ozgecmis.txt",
         )
     return message
+
+
+def check_smtp(settings: Optional[Settings] = None) -> Tuple[bool, str]:
+    """SMTP sunucusuna bağlanıp oturum açmayı dener; **e-posta göndermez**.
+
+    Dönen mesaj kullanıcıya gösterilir; parola veya kullanıcı adı içermez.
+    """
+    settings = settings or get_settings()
+    if settings.email_mode != "smtp":
+        return False, "EMAIL_MODE=outbox: e-postalar gönderilmez, data/outbox klasörüne kaydedilir. Göndermek için .env içinde EMAIL_MODE=smtp yapın."
+    if not settings.smtp_host:
+        return False, "SMTP_HOST boş."
+    if not settings.smtp_user or not settings.smtp_password:
+        return False, "SMTP_USER veya SMTP_PASSWORD boş. Gmail için uygulama parolası gerekir."
+    try:
+        if settings.smtp_port == 465:
+            server_cm = smtplib.SMTP_SSL(settings.smtp_host, settings.smtp_port, timeout=20)
+        else:
+            server_cm = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=20)
+        with server_cm as server:
+            if settings.smtp_port != 465 and settings.smtp_use_tls:
+                server.starttls()
+            server.login(settings.smtp_user, settings.smtp_password)
+    except smtplib.SMTPAuthenticationError:
+        return False, "SMTP girişi reddedildi: kullanıcı adı veya uygulama parolası hatalı."
+    except Exception as exc:  # ağ, TLS, zaman aşımı
+        return False, f"SMTP sunucusuna bağlanılamadı ({type(exc).__name__})."
+    return True, f"SMTP bağlantısı çalışıyor: {settings.smtp_host}:{settings.smtp_port}"
 
 
 def send_email(

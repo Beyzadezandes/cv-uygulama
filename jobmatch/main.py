@@ -26,7 +26,7 @@ from fastapi.staticfiles import StaticFiles
 from jobmatch.integrations.crowdai import CrowdAIError, CrowdAINotConfigured
 from jobmatch.api.dependencies import get_collector, get_digest, get_inbox, get_settings, get_storage
 from jobmatch.api.auth_deps import require_user
-from jobmatch.api.security import LocalOnlyMiddleware, SecurityHeadersMiddleware
+from jobmatch.api.security import BodySizeLimitMiddleware, LocalOnlyMiddleware, SecurityHeadersMiddleware
 from jobmatch.api.routers import (
     admin,
     analysis,
@@ -95,6 +95,15 @@ def _announce_setup_code(storage) -> None:
         print(text.encode("ascii", "replace").decode("ascii"), flush=True)
 
 
+def _api_docs_enabled() -> bool:
+    import os
+
+    flag = os.environ.get("ENABLE_API_DOCS", "").strip().lower()
+    if flag:
+        return flag in ("1", "true", "yes", "on")
+    return get_settings().app_env != "production"
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
 
@@ -135,6 +144,11 @@ def create_app() -> FastAPI:
         contact={"name": "JobMatch"},
         license_info={"name": "MIT"},
         lifespan=lifespan,
+        # Yayında API belgeleri (Swagger / ReDoc / şema) kapalıdır: saldırı yüzeyini küçültür.
+        # Gerekirse ENABLE_API_DOCS=true ile açılır.
+        docs_url="/docs" if _api_docs_enabled() else None,
+        redoc_url="/redoc" if _api_docs_enabled() else None,
+        openapi_url="/openapi.json" if _api_docs_enabled() else None,
         openapi_tags=[
             {"name": "auth", "description": "Hesaplar: kayıt, giriş, çıkış ve kullanıcı paneli"},
             {"name": "admin", "description": "Yönetim paneli (yalnızca geliştiriciler)"},
@@ -160,6 +174,8 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=["Content-Type"],
     )
+    # Aşırı büyük istek gövdeleri belleğe alınmadan reddedilir (hizmet engelleme koruması).
+    app.add_middleware(BodySizeLimitMiddleware)
     app.add_middleware(SecurityHeadersMiddleware, hsts=settings.session_cookie_secure)
     # En dışta çalışır: yabancı Host (DNS rebinding) ve yabancı site (CSRF) isteklerini reddeder.
     app.add_middleware(

@@ -63,6 +63,7 @@ def normalize_proxy_url(url: str) -> str:
         port = int(match.group("port"))
         if not (1 <= port <= 65535):
             raise ProxyError(f"Geçersiz proxy portu: {port}")
+        _reject_internal_host(host)
         auth = match.group("auth")
         authority = f"{auth}@{host}:{port}" if auth else f"{host}:{port}"
         return f"http://{authority}"
@@ -82,6 +83,7 @@ def normalize_proxy_url(url: str) -> str:
     if port is not None and not (1 <= port <= 65535):
         raise ProxyError(f"Geçersiz proxy portu: {port}")
 
+    _reject_internal_host(parsed.hostname)
     netloc = parsed.hostname
     if ":" in netloc and not netloc.startswith("["):
         netloc = f"[{netloc}]"
@@ -93,6 +95,27 @@ def normalize_proxy_url(url: str) -> str:
             credentials = f"{credentials}:{parsed.password}"
         netloc = f"{credentials}@{netloc}"
     return urlunparse((scheme, netloc, "", "", "", ""))
+
+
+
+#: Proxy olarak kabul edilmeyen adresler: bulut meta veri servisi (169.254.169.254 vb.),
+#: bağlantı-yerel, belirsiz ve çok noktaya yayın adresleri. Bunlar proxy olamaz; yalnızca
+#: sunucunun iç ağını yoklamak (SSRF) için kullanılabilir. 127.0.0.1 gibi yerel proxy'ler serbesttir.
+_BLOCKED_PROXY_HOSTS = {"metadata.google.internal", "metadata", "instance-data", "instance-data.ec2.internal"}
+
+
+def _reject_internal_host(host: str) -> None:
+    import ipaddress
+
+    name = host.strip("[]").lower().rstrip(".")
+    if name in _BLOCKED_PROXY_HOSTS:
+        raise ProxyError(f"Bu adres proxy olarak kullanılamaz: {host}")
+    try:
+        ip = ipaddress.ip_address(name)
+    except ValueError:
+        return
+    if ip.is_link_local or ip.is_unspecified or ip.is_multicast or ip.is_reserved:
+        raise ProxyError(f"Bu adres proxy olarak kullanılamaz: {host}")
 
 
 def proxy_display_name(url: str) -> str:

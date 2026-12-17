@@ -86,7 +86,14 @@ saklanır. Proxy yalnızca **sizin** tanımladığınız adreslerle kullanılır
 
 **E-posta özeti (Gmail):** Google hesabınızda 2 adımlı doğrulamayı açın ve
 https://myaccount.google.com/apppasswords adresinden 16 haneli bir *Uygulama Şifresi* oluşturun.
-Sonra `.env` içine:
+Sonra proje klasöründe şu betiği çalıştırın; adresinizi ve uygulama şifresini sorar (şifre ekranda
+görünmez) ve `.env` dosyasına yazar:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\eposta-ayarla.ps1
+```
+
+Elle yazmak isterseniz `.env` içine:
 
 ```
 EMAIL_MODE=smtp
@@ -99,7 +106,9 @@ SMTP_FROM=adresiniz@gmail.com
 
 Ardından **Otomasyon & E-posta** ekranındaki **Günlük ilan özeti e-postası** kartında alıcı adresini ve gönderim saatini
 (İstanbul saati) girip özeti etkinleştirin. `EMAIL_MODE=outbox` iken e-posta gönderilmez,
-yalnızca uygulama içinde saklanır.
+yalnızca uygulama içinde saklanır. Uygulamayı yeniden başlattıktan sonra **Yönetim Paneli › Bakım ›
+E-posta bağlantısını dene** düğmesi SMTP sunucusuna bağlanıp giriş yapar (e-posta göndermez) ve
+sorun varsa nedenini söyler.
 
 ### 5. Hesaplar ve ilk giriş
 
@@ -229,8 +238,10 @@ kararlar korunur, hiçbir işlem geri alınmaz.
 
 1. **Referans Ana CV** ekranından kendi CV'nizi yükleyin. PDF, Word (.docx), ODT, RTF ve TXT
    desteklenir; Türkçe ve İngilizce CV'ler ayrıştırılır (ayrıntı: "Desteklenen CV dosyaları").
-   Ayrıştırılan bölümleri kontrol edip **kaydedin**; yükleme tek başına kaydetmez. Demo CV
-   varken analiz demo bilgilere göre yapılır.
+   **İlk CV'niz** okunur okunmaz hesabınıza kaydedilir (rehberde ya da Ana CV ekranında); sayfadan
+   ayrılsanız ya da çıkış yapsanız da yeniden yüklemeniz gerekmez. Kayıtlı bir Ana CV'niz varken
+   yeni dosya yüklerseniz eskisinin üzerine sessizce yazılmaz: bölümleri kontrol edip **kaydedin**.
+   Demo CV varken analiz demo bilgilere göre yapılır.
 2. Otomatik toplama açılıştan birkaç saniye sonra ilk turu çalıştırır, sonra her
    `AUTO_COLLECT_INTERVAL_MINUTES` dakikada (varsayılan 15) tekrarlar. Arama terimleri CV'nizdeki
    son unvan ve ilk iki beceriden türetilir; `AUTO_COLLECT_QUERY` terimleri bunlara eklenir.
@@ -394,7 +405,8 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 | `POST /approve-dispatch` | Onay doğrulaması ve e-posta / ATS / manuel portal aktarımı |
 | `GET /logs` | Aktarım logları · `GET /logs/scraper` scraper logları |
 | `GET /base-cv` · `PUT /base-cv` | Referans Ana CV okuma / güncelleme |
-| `POST /base-cv/upload` | CV dosyasını (PDF, DOCX, ODT, RTF, TXT/MD) okuyup ayrıştırır; **kaydetmez** |
+| `POST /base-cv/upload` | CV dosyasını (PDF, DOCX, ODT, RTF, TXT/MD; en fazla 10 MB ve 120.000 karakter) okuyup ayrıştırır; **kaydetmez** (arayüz ilk CV'yi hemen `PUT /base-cv` ile kaydeder) |
+| `POST /admin/smtp-test` | SMTP sunucusuna bağlanıp giriş yapar; e-posta göndermez (yönetici) |
 | `GET /generated-cvs` | Üretilen CV'lerin listesi (dosya adı, boyut, "profil değişti" uyarıları dahil) |
 | `POST /generated-cvs` | `{job_id, language: auto/tr/en, retailor}` ile ilana özel CV'yi PDF olarak üretir veya günceller |
 | `POST /generated-cvs/{id}/regenerate` | `retailor=true`: güncel Ana CV'den yeniden uyarlar · `false`: mevcut metinle PDF'i yeniler |
@@ -440,10 +452,15 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
    Art arda 5 hatalı giriş 15 dakika engellenir. Yönetim, proxy, outbox ve ortak toplama
    ayarları yalnızca geliştirici rolüne açıktır (`403`). Kullanıcıya ait kayıtlar başka bir
    hesaptan kimlik numarasıyla da açılamaz (`404`).
-8. **Varsayılan olarak kapalı.** Canlı çekim (`SCRAPER_LIVE_ENABLED`), LinkedIn, gerçek e-posta
+8. **Saldırı yüzeyi sınırlı.** İstek gövdesi dosya yüklemelerinde 12 MB, diğer isteklerde 2 MB ile
+   sınırlıdır (aşılırsa `413`, gövde belleğe alınmaz). Proxy havuzuna bulut meta veri servisi
+   (`169.254.169.254`), bağlantı-yerel ve belirsiz adresler eklenemez. Yayında (`APP_ENV=production`)
+   `/docs`, `/redoc` ve `/openapi.json` kapalıdır (`ENABLE_API_DOCS=true` ile açılır). Ayrıntılı
+   saldırı testi sonuçları: [GUVENLIK_RAPORU.md](GUVENLIK_RAPORU.md).
+9. **Varsayılan olarak kapalı.** Canlı çekim (`SCRAPER_LIVE_ENABLED`), LinkedIn, gerçek e-posta
    (`EMAIL_MODE=smtp`), özel ağ ATS uç noktaları ve otomatik toplama zamanlayıcısı
    (`AUTO_COLLECT_ENABLED`) varsayılan olarak devre dışıdır.
-9. **Seçim kararı doğrulanır.** Otomatik seçimde modelin `selected` kararı yerel puan eşiğini
+10. **Seçim kararı doğrulanır.** Otomatik seçimde modelin `selected` kararı yerel puan eşiğini
    geçmiyorsa düşürülür; modelin yetenlik listeleri ve gerekçesi Ana CV'ye karşı denetlenir.
    Ayrıntılar için aşağıdaki "Otomatik ilan toplama" bölümüne bakınız.
 

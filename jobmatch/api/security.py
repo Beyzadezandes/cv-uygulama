@@ -148,3 +148,65 @@ class SecurityHeadersMiddleware:
             await send(message)
 
         await self.app(scope, receive, send_with_headers)
+
+
+#: İstek gövdesi üst sınırları: dosya yüklemeleri (CV) için 12 MB, diğer istekler için 2 MB.
+#: Sınırsız gövde, tek bir istekle sunucuyu dakikalarca meşgul edebilir (hizmet engelleme).
+MAX_UPLOAD_BODY_BYTES = 12 * 1024 * 1024
+MAX_JSON_BODY_BYTES = 2 * 1024 * 1024
+
+
+class BodySizeLimitMiddleware:
+    """İstek gövdesini sınırlar: ``Content-Length`` büyükse hemen, akış hâlinde gelirse
+    sınır aşıldığı anda 413 döner; gövde belleğe alınmadan reddedilir."""
+
+    def __init__(self, app, upload_limit: int = MAX_UPLOAD_BODY_BYTES, json_limit: int = MAX_JSON_BODY_BYTES) -> None:
+        self.app = app
+        self.upload_limit = upload_limit
+        self.json_limit = json_limit
+
+    async def __call__(self, scope, receive, send) -> None:
+        if scope["type"] != "http" or scope.get("method", "GET").upper() not in _UNSAFE_METHODS:
+            await self.app(scope, receive, send)
+            return
+        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        multipart = headers.get("content-type", "").lower().startswith("multipart/")
+        limit = self.upload_limit if multipart else self.json_limit
+        declared = headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > limit:
+            await self._too_large(send, limit)
+            return
+
+        received = 0
+        too_large = False
+
+        async def limited_receive():
+            nonlocal received, too_large
+            message = await receive()
+            if message["type"] == "http.request":
+                received += len(message.get("body", b""))
+                if received > limit:
+                    too_large = True
+                    return {"type": "http.disconnect"}
+            return message
+
+        started = False
+
+        async def guarded_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, guarded_send)
+        except Exception:
+            if not too_large:
+                raise
+        if too_large and not started:
+            await self._too_large(send, limit)
+
+    @staticmethod
+    async def _too_large(send, limit: int) -> None:
+        mb = limit // (1024 * 1024)
+        await LocalOnlyMiddleware._reject(send, 413, f"İstek çok büyük (en fazla {mb} MB).")

@@ -320,6 +320,37 @@ _MIGRATIONS = (
     ("users", "admin_request_note", "TEXT NOT NULL DEFAULT ''"),
 )
 
+#: Sık kullanılan sorgular için indeksler. Sütunlar `_MIGRATIONS` ile eklendikten sonra
+#: kurulur; eski veritabanlarında da veri kaybı olmadan tamamlanır.
+_INDEXES = (
+    "CREATE INDEX IF NOT EXISTS idx_job_postings_created ON job_postings(is_demo, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_job_postings_query ON job_postings(query)",
+    "CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at)",
+    "CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(read_at, level)",
+    "CREATE INDEX IF NOT EXISTS idx_notifications_dedupe ON notifications(title, category, read_at)",
+    "CREATE INDEX IF NOT EXISTS idx_users_role ON users(role)",
+    "CREATE INDEX IF NOT EXISTS idx_users_admin_request ON users(admin_request, admin_request_at)",
+    "CREATE INDEX IF NOT EXISTS idx_job_picks_job ON job_picks(job_id, decision)",
+    "CREATE INDEX IF NOT EXISTS idx_job_user_status_job ON job_user_status(job_id)",
+    "CREATE INDEX IF NOT EXISTS idx_generated_cvs_job ON generated_cvs(job_id)",
+)
+
+#: Yabancı anahtarı olmayan tablolarda yetim kayıt bırakmayan tetikleyiciler (veri bütünlüğü).
+#: Uygulama bu kayıtları zaten siler; tetikleyiciler doğrudan SQL silmelerinde de tutarlılığı korur.
+_TRIGGERS = (
+    """CREATE TRIGGER IF NOT EXISTS trg_users_delete_children AFTER DELETE ON users
+    BEGIN
+        DELETE FROM user_identities WHERE user_id = OLD.id;
+        DELETE FROM job_picks WHERE user_id = OLD.id;
+        DELETE FROM job_user_status WHERE user_id = OLD.id;
+        DELETE FROM inbox_messages WHERE user_id = OLD.id;
+    END""",
+    """CREATE TRIGGER IF NOT EXISTS trg_job_postings_delete_selections AFTER DELETE ON job_postings
+    BEGIN
+        DELETE FROM job_selections WHERE job_id = OLD.id;
+    END""",
+)
+
 _JSON_FIELDS = {
     "notes",
     "contact_info",
@@ -359,6 +390,9 @@ class Storage:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
+        # Eşzamanlı istekte "database is locked" yerine kısa süre bekle; WAL ile NORMAL güvenli ve hızlı.
+        self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._conn.execute("PRAGMA synchronous = NORMAL")
         self.init_schema()
 
     # ------------------------------------------------------------------ #
@@ -378,6 +412,12 @@ class Storage:
                 self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
         for table in USER_SCOPED_TABLES:
             self._conn.execute(f"CREATE INDEX IF NOT EXISTS idx_{table}_user ON {table}(user_id)")
+        for statement in _INDEXES + _TRIGGERS:
+            try:
+                self._conn.execute(statement)
+            except sqlite3.OperationalError:
+                # Çok eski bir şemada sütun/tablo yoksa bu indeks atlanır; uygulama yine çalışır.
+                continue
         # Sahip özelliği sonradan eklendi: sahibi olmayan veritabanında en eski
         # geliştirici hesabı sahip olur.
         if not self._conn.execute("SELECT 1 FROM users WHERE is_owner = 1 LIMIT 1").fetchone():

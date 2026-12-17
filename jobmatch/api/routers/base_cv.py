@@ -16,6 +16,14 @@ from jobmatch.core.storage import Storage
 
 #: Bir CV dosyası için üst sınır (bellek ve ayrıştırma süresini korur).
 MAX_CV_UPLOAD_BYTES = 10 * 1024 * 1024
+#: Ayrıştırılacak CV metni için üst sınır: gerçek CV'ler birkaç on bin karakterdir; çok uzun
+#: metin ayrıştırıcıyı uzun süre meşgul eder (hizmet engelleme).
+MAX_CV_TEXT_CHARS = 120_000
+
+
+def _check_text_length(text: str) -> None:
+    if len(text) > MAX_CV_TEXT_CHARS:
+        raise HTTPException(status_code=413, detail="CV metni çok uzun (en fazla 120.000 karakter).")
 
 router = APIRouter(tags=["base-cv"])
 
@@ -56,6 +64,7 @@ def update_base_cv(payload: BaseCVUpdate, storage: Storage = Depends(get_storage
 def parse_base_cv(payload: BaseCVParseRequest) -> BaseCV:
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="Metin boş.")
+    _check_text_length(payload.text)
     return parse_cv_text(payload.text)
 
 
@@ -77,6 +86,7 @@ async def upload_base_cv(file: UploadFile = File(...)) -> BaseCV:
         text = extract_cv_text(file.filename or "", raw)
     except CvFileError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    _check_text_length(text)
     parsed = parse_cv_text(text)
     parsed.raw_text = text
     parsed.is_reference = True

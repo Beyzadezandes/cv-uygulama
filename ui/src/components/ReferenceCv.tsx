@@ -11,6 +11,11 @@ interface Props {
   onSaved: () => Promise<void> | void
 }
 
+/** Kullanıcının kendi (demo olmayan) kayıtlı Ana CV'si var mı? */
+function hasOwnCv(cv: BaseCV): boolean {
+  return !cv.is_demo && Boolean(cv.updated_at) && Boolean(cv.full_name || cv.experience.length || cv.raw_text)
+}
+
 export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
   const [draft, setDraft] = useState<BaseCV>(baseCv)
   const [busy, setBusy] = useState(false)
@@ -29,11 +34,12 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
     setDraft((prev) => ({ ...prev, [key]: value }))
   }
 
-  const save = async () => {
+  const save = async (source: BaseCV = draft) => {
     setBusy(true)
     setError(null)
     setMessage(null)
     try {
+      const draft = source
       const saved = await api.updateBaseCV({
         full_name: draft.full_name,
         contact_info: draft.contact_info,
@@ -72,8 +78,15 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
     setMessage(null)
     try {
       const parsed = await api.uploadBaseCV(file)
-      setDraft((prev) => ({ ...parsed, id: prev.id, updated_at: prev.updated_at, is_reference: true }))
       setUploadedName(file.name)
+      if (!hasOwnCv(baseCv)) {
+        // İlk CV: okunur okunmaz hesaba kaydedilir; kullanıcı sayfadan ayrılsa da kaybolmaz.
+        // Kayıtlı bir Ana CV varsa üzerine sessizce yazılmaz; kontrol edip kaydetmesi beklenir.
+        setBusy(false)
+        await save({ ...parsed, id: draft.id, is_reference: true })
+        return
+      }
+      setDraft((prev) => ({ ...parsed, id: prev.id, updated_at: prev.updated_at, is_reference: true }))
       setRawMode(true)
       setMessage(
         `“${file.name}” okundu ve alanlara yerleştirildi. Henüz kaydedilmedi: bilgileri kontrol edip ` +
@@ -450,7 +463,7 @@ export default function ReferenceCv({ baseCv, onChange, onSaved }: Props) {
           </Card>
 
           <div className="row">
-            <button className="btn btn-primary" type="button" disabled={busy} onClick={save}>
+            <button className="btn btn-primary" type="button" disabled={busy} onClick={() => void save()}>
               {busy ? <span className="spinner" /> : null}
               Referans Ana CV’yi Kaydet
             </button>

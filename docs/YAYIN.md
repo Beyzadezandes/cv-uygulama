@@ -22,7 +22,11 @@ başlatmada veriler silinir.
 
 Yayında oturum çerezi yalnızca HTTPS üzerinden gönderilir (`Secure`). API yalnızca uygulamanın
 kendi adresinden gelen isteklere yanıt verir. Platformun sağlık denetimi `/healthz` adresini
-kullanır; bu adres veri döndürmez.
+kullanır; bu adres veri döndürmez. Uygulama konteynerde root olmayan bir kullanıcıyla çalışır,
+API belgeleri (`/docs`) yayında kapalıdır ve çok büyük istekler `413` ile reddedilir.
+
+**E-posta:** `EMAIL_MODE=smtp`, `SMTP_USER`, `SMTP_FROM` ve `SMTP_PASSWORD` (Gmail uygulama
+şifresi) girildikten sonra Yönetim Paneli › Bakım › **E-posta bağlantısını dene** ile doğrulayın.
 
 ## Render
 

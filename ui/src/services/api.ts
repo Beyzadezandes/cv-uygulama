@@ -322,6 +322,8 @@ export const api = {
   adminOverview: () => request<AdminOverview>('/admin/overview'),
   adminBackup: () => request<AdminMaintenanceResult>('/admin/backup', { method: 'POST' }),
   adminVacuum: () => request<AdminMaintenanceResult>('/admin/vacuum', { method: 'POST' }),
+  /** SMTP sunucusuna bağlanıp oturum açmayı dener; e-posta göndermez. */
+  adminSmtpTest: () => request<AdminMaintenanceResult>('/admin/smtp-test', { method: 'POST' }),
   clearDemoJobs: () => request<{ ok: boolean; message: string }>('/jobs/clear-demo', { method: 'POST' }),
 
   // --- Otomasyon: ilan seçimi ------------------------------------------- //
