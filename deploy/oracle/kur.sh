@@ -29,15 +29,17 @@ DOCKER="docker"
 if ! docker info >/dev/null 2>&1; then DOCKER="sudo docker"; fi
 
 # 2) Güvenlik duvarı: Oracle'ın Ubuntu imajında iptables 22 dışındaki portları reddeder.
-if command -v iptables >/dev/null 2>&1; then
+#    Google Cloud gibi engel kuralı olmayan sunucularda bu adım atlanır (bulut güvenlik
+#    duvarı kuralı yeterli).
+if command -v iptables >/dev/null 2>&1 && sudo iptables -S INPUT | grep -qE -- '-j (REJECT|DROP)'; then
   for port in 80 443; do
     if ! sudo iptables -C INPUT -p tcp --dport "$port" -j ACCEPT 2>/dev/null; then
       say "Güvenlik duvarında $port açılıyor"
-      sudo iptables -I INPUT 5 -p tcp --dport "$port" -m state --state NEW -j ACCEPT
+      sudo iptables -I INPUT 1 -p tcp --dport "$port" -j ACCEPT
     fi
   done
   if ! sudo iptables -C INPUT -p udp --dport 443 -j ACCEPT 2>/dev/null; then
-    sudo iptables -I INPUT 5 -p udp --dport 443 -j ACCEPT
+    sudo iptables -I INPUT 1 -p udp --dport 443 -j ACCEPT
   fi
   if command -v netfilter-persistent >/dev/null 2>&1; then
     sudo netfilter-persistent save >/dev/null

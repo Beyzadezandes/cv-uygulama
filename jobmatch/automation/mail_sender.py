@@ -72,7 +72,16 @@ def check_login(host: str, port: int, username: str, password: str, timeout: flo
         with server_cm as server:
             if port != 465:
                 server.starttls()
-            server.login(username, password)
+            server.ehlo()
+            mechanisms = server.esmtp_features.get("auth", "").upper().split()
+            if "PLAIN" in mechanisms:
+                # Tek yöntem dene: Gmail reddettikten sonra bağlantıyı kapatıyor; smtplib'in
+                # sıradaki yönteme geçmesi asıl "parola hatalı" yanıtını SMTPServerDisconnected
+                # ile örtüyor.
+                server.user, server.password = username, password
+                server.auth("PLAIN", server.auth_plain)
+            else:
+                server.login(username, password)
     except smtplib.SMTPAuthenticationError:
         return False, (
             "Giriş reddedildi: adres veya uygulama parolası hatalı. Gmail'de normal şifre değil, "

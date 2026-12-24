@@ -164,3 +164,44 @@ def test_application_email_via_app_sender_replies_to_user(storage, logins):
     app = TailoredApplication.model_construct(job_id="job_1", cover_letter="Merhaba", tailored_cv_text="")
     message = build_email(app, recipient="ik@example.com", sender=settings.smtp_from, reply_to=USER, attach_cv=False)
     assert message["Reply-To"] == USER and APP_SENDER in message["From"]
+
+
+def test_check_login_reports_bad_password_when_server_disconnects(monkeypatch):
+    """Gmail 535 sonrası bağlantıyı kapatır; kullanıcı 'parola hatalı' mesajını görmeli."""
+    import smtplib
+
+    from jobmatch.automation import mail_sender as ms
+
+    class GmailLike:
+        def __init__(self, *a, **k):
+            self.esmtp_features = {}
+            self.closed = False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def starttls(self):
+            pass
+
+        def ehlo(self):
+            self.esmtp_features = {"auth": "LOGIN PLAIN XOAUTH2"}
+
+        def auth_plain(self, challenge=None):
+            return ""
+
+        def auth(self, mechanism, authobject):
+            if self.closed:
+                raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
+            self.closed = True
+            raise smtplib.SMTPAuthenticationError(535, b"5.7.8 Username and Password not accepted")
+
+        def login(self, user, password):
+            self.auth("PLAIN", self.auth_plain)
+
+    monkeypatch.setattr(smtplib, "SMTP", GmailLike)
+    ok, message = ms.check_login("smtp.gmail.com", 587, "demo.aday@example.com", FAKE_APP_PASSWORD)
+    assert not ok
+    assert "Giriş reddedildi" in message
