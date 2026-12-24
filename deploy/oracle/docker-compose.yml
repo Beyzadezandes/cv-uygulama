@@ -1,0 +1,43 @@
+# Kariyerizin · tek sunucuda yayın (Oracle Cloud Always Free veya herhangi bir Ubuntu sunucu)
+#
+#   app   : FastAPI + derlenmiş arayüz (Dockerfile). Dışarıya port açmaz.
+#   caddy : 80/443'ü dinler, Let's Encrypt sertifikasını kendiliğinden alır ve yeniler,
+#           istekleri app:8000'e iletir.
+#
+# Kurulum ve güncelleme: deploy/oracle/kur.sh (ayrıntılar docs/YAYIN.md › Oracle Cloud).
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: kariyerizin:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      APP_ENV: production
+      DATABASE_PATH: /data/jobmatch.db
+    volumes:
+      - kariyerizin-data:/data
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  kariyerizin-data:
+  caddy-data:
+  caddy-config:

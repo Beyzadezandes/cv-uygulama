@@ -68,8 +68,8 @@ ve kimlik bilgilerini yoklamak için kullanılabilirdi.
 
 ## Yayından önce sizin yapmanız gerekenler
 
-1. **E-posta:** `scripts\eposta-ayarla.ps1` ile Gmail uygulama şifresini girin (yerel) veya
-   platform panelinde `SMTP_USER`, `SMTP_FROM`, `SMTP_PASSWORD` değerlerini doldurun.
+1. **E-posta:** Yönetim Paneli › *Uygulama e-posta göndericisi* kartında Gmail adresini ve uygulama
+   şifresini girin (parola şifreli saklanır; önce giriş denenir). `.env` / platform paneli de çalışır.
 2. **`APP_SECRET_KEY`:** Render otomatik üretir; Railway'de uzun, rastgele bir değer girin ve
    sonra değiştirmeyin.
 3. **Kalıcı disk** `/data` yoluna bağlı olmalı; örnek sayısı 1 kalmalı (SQLite).

@@ -47,12 +47,16 @@ def build_email(
     body: str = "",
     sender: str = "",
     attach_cv: bool = True,
+    reply_to: str = "",
 ) -> EmailMessage:
     """Onaylı başvuru paketinden e-posta mesajı oluşturur."""
     message = EmailMessage()
     message["Subject"] = subject or "Başvuru"
     message["From"] = sender or "jobmatch@example.com"
     message["To"] = recipient
+    if reply_to:
+        # Uygulama göndericisiyle giden başvurularda işverenin yanıtı adaya gider.
+        message["Reply-To"] = reply_to
     message["Date"] = formatdate(localtime=False, usegmt=True)  # RFC 5322
     message["Message-ID"] = make_msgid(domain="jobmatch.local")
     message.set_content(body or application.cover_letter or "")
@@ -73,7 +77,7 @@ def check_smtp(settings: Optional[Settings] = None) -> Tuple[bool, str]:
     """
     settings = settings or get_settings()
     if settings.email_mode != "smtp":
-        return False, "EMAIL_MODE=outbox: e-postalar gönderilmez, data/outbox klasörüne kaydedilir. Göndermek için .env içinde EMAIL_MODE=smtp yapın."
+        return False, "Uygulama göndericisi ayarlı değil: e-postalar gönderilmez, data/outbox klasörüne kaydedilir. Yönetim Paneli › E-posta göndericisi bölümünden bir hesap bağlayın."
     if not settings.smtp_host:
         return False, "SMTP_HOST boş."
     if not settings.smtp_user or not settings.smtp_password:
@@ -102,6 +106,7 @@ def send_email(
     body: str = "",
     attach_cv: bool = True,
     settings: Optional[Settings] = None,
+    reply_to: str = "",
 ) -> DispatchLog:
     """E-posta gönderir (outbox modunda kaydeder) ve `dispatch_logs` kaydı üretir."""
     settings = settings or get_settings()
@@ -115,6 +120,7 @@ def send_email(
         body=body,
         sender=settings.smtp_from or settings.smtp_user,
         attach_cv=attach_cv,
+        reply_to=reply_to,
     )
     raw = message.as_bytes()
 

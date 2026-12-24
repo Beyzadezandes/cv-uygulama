@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { api } from '../services/api'
-import type { AccountOverview, User } from '../types'
+import type { AccountOverview, MailSenderStatus, User } from '../types'
 import { Alert, Badge, Card, Field, Spinner } from './ui'
 import { IconSettings } from './icons'
+import MailSenderForm from './MailSenderForm'
 
 function formatDate(iso: string): string {
   if (!iso) return '—'
@@ -207,6 +208,8 @@ export default function Account({
         </Card>
       </div>
 
+      <MailSenderCard />
+
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <Card title="Verilerim" subtitle="Hesabınıza ait kayıtlar">
           {overview ? (
@@ -278,6 +281,63 @@ export default function Account({
 }
 
 /** Yönetici olma başvurusu: ilk yönetici kurulum koduyla, sonrakiler sahibin onayıyla. */
+/** Hesabım › E-posta gönderimi: kullanıcının kendi adresinden göndermesi (isteğe bağlı). */
+function MailSenderCard() {
+  const [status, setStatus] = useState<MailSenderStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api
+      .mailSender()
+      .then(setStatus)
+      .catch((err) => setError(err instanceof Error ? err.message : 'E-posta ayarı alınamadı.'))
+  }, [])
+
+  const summary = !status
+    ? null
+    : status.active === 'own'
+      ? { kind: 'success' as const, text: `E-postalarınız kendi adresinizden gidiyor: ${status.active_address}` }
+      : status.active === 'app'
+        ? {
+            kind: 'info' as const,
+            text: `E-postalarınız uygulamanın adresinden (${status.active_address}) gidiyor; işverenler “Yanıtla” dediğinde yanıt sizin adresinize gelir. İsterseniz aşağıdan kendi adresinizi bağlayın.`,
+          }
+        : {
+            kind: 'warning' as const,
+            text: 'Henüz bir gönderici yok: özet ve başvuru e-postaları gönderilmez, yalnızca kaydedilir. Aşağıdan e-posta adresinizi bağlayın.',
+          }
+
+  return (
+    <Card
+      title="E-posta gönderimi"
+      subtitle="Günlük ilan özeti ve onayladığınız başvuru e-postaları bu hesaptan gönderilir. Parolanız şifreli saklanır, kimseye gösterilmez."
+    >
+      <div className="stack">
+        {error && <Alert kind="error">{error}</Alert>}
+        {summary && <Alert kind={summary.kind}>{summary.text}</Alert>}
+        {status && (
+          <MailSenderForm
+            key={status.own.email || 'yeni'}
+            current={status.own}
+            onSave={async (payload) => {
+              const next = await api.saveMailSender(payload)
+              setStatus(next)
+              return `Bağlandı. E-postalarınız artık ${next.active_address} adresinden gidecek.`
+            }}
+            onForget={async () => {
+              const next = await api.forgetMailSender()
+              setStatus(next)
+              return next.active === 'app'
+                ? 'Kendi adresinizin bağlantısı kaldırıldı; uygulamanın adresi kullanılacak.'
+                : 'Bağlantı kaldırıldı.'
+            }}
+          />
+        )}
+      </div>
+    </Card>
+  )
+}
+
 function AdminRequestCard({ user, onUserChange }: { user: User; onUserChange: (user: User) => void }) {
   const [setupRequired, setSetupRequired] = useState(false)
   const [password, setPassword] = useState('')

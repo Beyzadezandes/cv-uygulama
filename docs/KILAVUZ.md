@@ -77,38 +77,40 @@ Yalnızca backend'i başlatmak için: `.\baslat.bat -SadeceApi`. Kapatmak için 
 | `JOOBLE_API_KEY` | Türkiye ilanları; ücretsiz anahtar: https://jooble.org/api/about | Önerilir |
 | `PROXY_URLS` | Kendi proxy'niz, ör. `http://kullanici:parola@sunucu:port` (virgülle birden fazla) | Hayır |
 | `AUTO_COLLECT_QUERY` | CV'den türetilen aramalara eklenecek terimler, ör. `bilişim` | Hayır |
-| `EMAIL_MODE`, `SMTP_*` | Günlük ilan özeti e-postası (aşağıya bakın) | Hayır |
+| `EMAIL_MODE`, `SMTP_*` | E-posta gönderimi; uygulama içinden de ayarlanabilir (aşağıya bakın) | Hayır |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | İlana özel CV/kapak yazısını dil modeliyle üretir (OpenAI uyumlu herhangi bir servis; aşağıya bakın). Boşsa yerel motor kullanılır | Önerilir |
 | `CV_PDF_FONT`, `CV_PDF_FONT_BOLD` | PDF için Türkçe karakterli `.ttf` yazı tipi; boşsa sistemde otomatik aranır (Windows'ta Arial) | Hayır |
 
 Proxy'leri arayüzdeki **Proxy & Kaynaklar** ekranından da ekleyebilirsiniz; orada eklenenler veritabanında
 saklanır. Proxy yalnızca **sizin** tanımladığınız adreslerle kullanılır.
 
-**E-posta özeti (Gmail):** Google hesabınızda 2 adımlı doğrulamayı açın ve
-https://myaccount.google.com/apppasswords adresinden 16 haneli bir *Uygulama Şifresi* oluşturun.
-Sonra proje klasöründe şu betiği çalıştırın; adresinizi ve uygulama şifresini sorar (şifre ekranda
-görünmez) ve `.env` dosyasına yazar:
+**E-posta gönderimi (uygulama içinden):** `.env` düzenlemek gerekmez. E-postalar (günlük ilan
+özeti ve onaylanan başvurular) şu sırayla seçilen hesaptan gider:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\eposta-ayarla.ps1
-```
+1. **Kullanıcının kendi hesabı** — *Hesabım › E-posta gönderimi*: e-posta adresi ve uygulama
+   parolası girilir, **Kaydet ve dene**'ye basılır. E-postalar kendi adresinden gider.
+2. **Uygulama göndericisi** — *Yönetim Paneli › Uygulama e-posta göndericisi* (yalnızca uygulama
+   sahibi): kendi hesabını bağlamayan herkes için kullanılır. Başvuru e-postalarında *Yanıtla*
+   adresi kullanıcının kendi e-postasıdır; işverenin yanıtı adaya gider.
+3. `.env` içindeki `EMAIL_MODE=smtp` + `SMTP_*` (eski kurulumlar ve barındırma platformları için).
 
-Elle yazmak isterseniz `.env` içine:
+Hiçbiri ayarlı değilse e-posta gönderilmez, `data/outbox` klasörüne kaydedilir.
 
-```
-EMAIL_MODE=smtp
-SMTP_HOST=smtp.gmail.com
-SMTP_PORT=587
-SMTP_USER=adresiniz@gmail.com
-SMTP_PASSWORD=uygulama-sifresi
-SMTP_FROM=adresiniz@gmail.com
-```
+- Gmail, Outlook/Hotmail, Yandex, iCloud ve Yahoo adreslerinde sunucu kendiliğinden bulunur;
+  başka alan adlarında *Gelişmiş ayarlar*'dan SMTP sunucusu ve bağlantı noktası (587/465) girilir.
+- **Gmail:** normal şifre çalışmaz. Google hesabında 2 adımlı doğrulamayı açın, ardından
+  https://myaccount.google.com/apppasswords adresinden 16 haneli bir *Uygulama Şifresi* oluşturup
+  forma yapıştırın.
+- Kaydetmeden önce sunucuya bağlanılıp giriş denenir; hatalı adres/parola kaydedilmez.
+- Parolalar veritabanında şifreli (Fernet) saklanır ve hiçbir yanıtta, ekranda gösterilmez.
+  Kullanıcı silindiğinde kendi gönderici kaydı da silinir.
 
-Ardından **Otomasyon & E-posta** ekranındaki **Günlük ilan özeti e-postası** kartında alıcı adresini ve gönderim saatini
-(İstanbul saati) girip özeti etkinleştirin. `EMAIL_MODE=outbox` iken e-posta gönderilmez,
-yalnızca uygulama içinde saklanır. Uygulamayı yeniden başlattıktan sonra **Yönetim Paneli › Bakım ›
-E-posta bağlantısını dene** düğmesi SMTP sunucusuna bağlanıp giriş yapar (e-posta göndermez) ve
-sorun varsa nedenini söyler.
+Sonra **Otomasyon & E-posta** ekranındaki **Günlük ilan özeti e-postası** kartında alıcı adresini ve
+gönderim saatini (İstanbul saati) girip özeti etkinleştirin. **Yönetim Paneli › Bakım › E-posta
+bağlantısını dene** uygulama göndericisine bağlanıp giriş yapar (e-posta göndermez).
+
+Sunucuda `.env` ile kurmak isterseniz `scripts\eposta-ayarla.ps1` betiği adresi ve uygulama
+şifresini sorup `.env` dosyasına yazar.
 
 ### 5. Hesaplar ve ilk giriş
 
@@ -406,7 +408,10 @@ http://127.0.0.1:8000/ adresinden sunar. OpenAPI şeması: `/openapi.json`.
 | `GET /logs` | Aktarım logları · `GET /logs/scraper` scraper logları |
 | `GET /base-cv` · `PUT /base-cv` | Referans Ana CV okuma / güncelleme |
 | `POST /base-cv/upload` | CV dosyasını (PDF, DOCX, ODT, RTF, TXT/MD; en fazla 10 MB ve 120.000 karakter) okuyup ayrıştırır; **kaydetmez** (arayüz ilk CV'yi hemen `PUT /base-cv` ile kaydeder) |
-| `POST /admin/smtp-test` | SMTP sunucusuna bağlanıp giriş yapar; e-posta göndermez (yönetici) |
+| `POST /admin/smtp-test` | Uygulama göndericisine bağlanıp giriş yapar; e-posta göndermez (yönetici) |
+| `GET/PUT/DELETE /admin/email-sender` | Uygulama geneli e-posta göndericisi (yazma: yalnızca uygulama sahibi; PUT önce girişi dener) |
+| `GET/PUT/DELETE /email-sender` | Kullanıcının kendi e-posta gönderici hesabı (PUT önce girişi dener) |
+| `POST /email-sender/test` | Kullanıcının kayıtlı gönderici hesabına giriş dener; e-posta göndermez |
 | `GET /generated-cvs` | Üretilen CV'lerin listesi (dosya adı, boyut, "profil değişti" uyarıları dahil) |
 | `POST /generated-cvs` | `{job_id, language: auto/tr/en, retailor}` ile ilana özel CV'yi PDF olarak üretir veya günceller |
 | `POST /generated-cvs/{id}/regenerate` | `retailor=true`: güncel Ana CV'den yeniden uyarlar · `false`: mevcut metinle PDF'i yeniler |
@@ -743,7 +748,8 @@ Nasıl çalışır:
    gerekmez.
 3. **Clients › Create client › Web application** oluşturun. **Authorized redirect URIs**
    alanına şunları ekleyin:
-   - yerel: `http://localhost:5173/auth/oauth/google/callback`
+   - yerel (Vite): `http://localhost:5173/auth/oauth/google/callback`
+   - yerel (`baslat.bat`, mobil uygulama): `http://127.0.0.1:8000/auth/oauth/google/callback`
    - yayın: `https://<adresiniz>/auth/oauth/google/callback`
 4. Verilen değerleri `.env` dosyasına `GOOGLE_CLIENT_ID` ve `GOOGLE_CLIENT_SECRET` olarak yazın.
    Uygulamayı yeniden başlatın.
@@ -754,13 +760,17 @@ Nasıl çalışır:
    LinkedIn, uygulamanın bir **LinkedIn şirket sayfasına** bağlanmasını ister; yoksa önce bir
    sayfa oluşturun.
 2. **Products** sekmesinde **Sign In with LinkedIn using OpenID Connect** ürününü ekleyin.
-3. **Auth** sekmesinde **Authorized redirect URLs** alanına
-   `http://localhost:5173/auth/oauth/linkedin/callback` ve yayın adresinizin karşılığını ekleyin.
+3. **Auth** sekmesinde **Authorized redirect URLs** alanına şunları ekleyin:
+   - yerel (Vite): `http://localhost:5173/auth/oauth/linkedin/callback`
+   - yerel (`baslat.bat`, mobil uygulama): `http://127.0.0.1:8000/auth/oauth/linkedin/callback`
+   - yayın: `https://<adresiniz>/auth/oauth/linkedin/callback`
 4. **Client ID** ve **Primary Client Secret** değerlerini `.env` dosyasına
    `LINKEDIN_CLIENT_ID` ve `LINKEDIN_CLIENT_SECRET` olarak yazın.
 
-Yerelde uygulamayı `http://localhost:5173` adresinden açın; sağlayıcıya kaydettiğiniz adresle
-aynı olmalıdır. Başka bir adres kullanıyorsanız `OAUTH_REDIRECT_BASE` ile belirtin.
+Uygulama, sağlayıcıya açtığınız adresin dönüş adresini gönderir (`127.0.0.1:8000` veya
+`localhost:5173`); bu adres sağlayıcıda kayıtlı değilse giriş sayfası "redirect_uri does not
+match" / `redirect_uri_mismatch` hatası verir. Başka bir adres kullanıyorsanız
+`OAUTH_REDIRECT_BASE` ile belirtin.
 
 **LinkedIn'den eğitim ve sertifika bilgisi neden çekilmiyor?** LinkedIn, herkese açık
 "Sign In with LinkedIn" ürününde yalnızca ad, e-posta ve profil fotoğrafı verir. Eğitim,

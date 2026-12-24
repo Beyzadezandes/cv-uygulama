@@ -1026,6 +1026,48 @@ class InboxSettingsUpdate(InboxSettings):
     password: str = Field(default="", max_length=512)
 
 
+class MailSenderUpdate(BaseModel):
+    """Uygulama içinden girilen e-posta gönderici hesabı (SMTP).
+
+    Bilinen sağlayıcılarda (Gmail, Outlook, Yandex, iCloud, Yahoo) yalnızca adres ve
+    uygulama parolası yeterlidir; sunucu adresi kendiliğinden bulunur.
+    """
+
+    email: str = Field(default="", max_length=254)
+    #: Boş bırakılırsa kayıtlı parola korunur (aynı adres için).
+    password: str = Field(default="", max_length=512)
+    from_name: str = Field(default="", max_length=120)
+    host: str = Field(default="", max_length=253)
+    port: int = 0
+
+
+class MailSenderView(BaseModel):
+    """Kayıtlı gönderici; parola asla dönmez."""
+
+    configured: bool = False
+    email: str = ""
+    from_name: str = ""
+    host: str = ""
+    port: int = 0
+    has_password: bool = False
+
+
+class MailSenderStatus(BaseModel):
+    """Kullanıcının e-postalarının hangi hesaptan gideceği."""
+
+    own: MailSenderView = Field(default_factory=MailSenderView)
+    #: Yöneticinin uygulama geneli göndericisi (veya .env SMTP) kullanılabilir mi?
+    app_sender_available: bool = False
+    #: "own" (kendi hesabı), "app" (uygulama göndericisi) veya "none" (gönderilmez, outbox).
+    active: Literal["own", "app", "none"] = "none"
+    active_address: str = ""
+
+
+class MailSenderCheck(BaseModel):
+    ok: bool
+    message: str
+
+
 class InboxMessage(BaseModel):
     id: str
     kind: InboxKind

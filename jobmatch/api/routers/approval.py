@@ -11,6 +11,8 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from jobmatch.api.dependencies import get_storage
 from jobmatch.core.config import get_settings
+from jobmatch.automation import mail_sender
+from jobmatch.core.context import current_user_id
 from jobmatch.automation.dispatch import (
     DispatchError,
     manual_portal_log,
@@ -124,12 +126,19 @@ def _dispatch(application: TailoredApplication, request: ApproveDispatchRequest,
     channel = request.channel
     if channel == "email":
         recipient = _resolve_recipient(request, job)
+        settings, source = mail_sender.effective(storage)
+        reply_to = ""
+        if source == "app":
+            user = storage.get_user(current_user_id()) if current_user_id() else None
+            reply_to = str((user or {}).get("email") or "")
         return send_email(
             application,
             recipient=recipient,
             subject=request.subject,
             body=request.body,
             attach_cv=request.attach_cv,
+            settings=settings,
+            reply_to=reply_to,
         )
 
     if channel == "ats_api":

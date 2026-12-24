@@ -10,6 +10,10 @@ import type {
   InboxMessage,
   InboxSettings,
   InboxStatus,
+  MailSenderCheck,
+  MailSenderStatus,
+  MailSenderUpdate,
+  MailSenderView,
   AccountOverview,
   NotificationSummary,
   UserActivityEvent,
@@ -347,6 +351,15 @@ export const api = {
 
   // --- Günlük ilan özeti e-postası --------------------------------------- //
   emailDigest: () => request<EmailDigestStatus>('/email-digest'),
+  mailSender: () => request<MailSenderStatus>('/email-sender'),
+  saveMailSender: (payload: MailSenderUpdate) =>
+    request<MailSenderStatus>('/email-sender', { method: 'PUT', body: JSON.stringify(payload) }),
+  forgetMailSender: () => request<MailSenderStatus>('/email-sender', { method: 'DELETE' }),
+  testMailSender: () => request<MailSenderCheck>('/email-sender/test', { method: 'POST' }),
+  adminMailSender: () => request<MailSenderView>('/admin/email-sender'),
+  saveAdminMailSender: (payload: MailSenderUpdate) =>
+    request<MailSenderView>('/admin/email-sender', { method: 'PUT', body: JSON.stringify(payload) }),
+  forgetAdminMailSender: () => request<MailSenderView>('/admin/email-sender', { method: 'DELETE' }),
   inbox: () => request<InboxStatus>('/inbox'),
   saveInbox: (payload: InboxSettings & { password: string }) =>
     request<InboxStatus>('/inbox', { method: 'PUT', body: JSON.stringify(payload) }),

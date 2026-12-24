@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../services/api'
 import RunHistory from './RunHistory'
+import MailSenderForm from './MailSenderForm'
 import type {
+  MailSenderView,
   AdminOverview,
   AdminUserView,
   DispatchLogView,
@@ -644,6 +646,8 @@ export default function AdminPanel({
         ))}
       </div>
 
+      <AppMailSenderCard isOwner={isOwner} />
+
       <Card
         title="Yönetici başvuruları"
         subtitle={
@@ -910,5 +914,68 @@ export default function AdminPanel({
         </Card>
       </div>
     </div>
+  )
+}
+
+/** Uygulama geneli e-posta göndericisi: kendi hesabını bağlamayan herkesin e-postaları buradan gider. */
+function AppMailSenderCard({ isOwner }: { isOwner: boolean }) {
+  const [sender, setSender] = useState<MailSenderView | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    api
+      .adminMailSender()
+      .then(setSender)
+      .catch((err) => setError(err instanceof Error ? err.message : 'Gönderici bilgisi alınamadı.'))
+  }, [])
+
+  const fromEnv = sender?.from_name === '.env'
+  return (
+    <Card
+      title="Uygulama e-posta göndericisi"
+      subtitle="Kendi adresini bağlamayan kullanıcıların günlük özetleri ve başvuru e-postaları bu hesaptan gider; başvurularda “Yanıtla” adresi kullanıcının kendi e-postasıdır."
+      actions={
+        sender ? (
+          <Badge tone={sender.configured ? 'success' : 'warning'}>{sender.configured ? 'Bağlı' : 'Ayarlı değil'}</Badge>
+        ) : null
+      }
+    >
+      <div className="stack">
+        {error && <Alert kind="error">{error}</Alert>}
+        {sender && !sender.configured && (
+          <Alert kind="warning">
+            Gönderici yok: kendi adresini bağlamayan kullanıcıların e-postaları gönderilmez, data/outbox klasörüne
+            kaydedilir.
+          </Alert>
+        )}
+        {sender?.configured && (
+          <Alert kind="info">
+            {fromEnv ? '.env dosyasındaki SMTP ayarları kullanılıyor: ' : 'Bağlı hesap: '}
+            <strong>{sender.email}</strong> ({sender.host}:{sender.port})
+          </Alert>
+        )}
+        {sender &&
+          (isOwner ? (
+            <MailSenderForm
+              key={sender.email || 'yeni'}
+              current={fromEnv ? null : sender}
+              onSave={async (payload) => {
+                const next = await api.saveAdminMailSender(payload)
+                setSender(next)
+                return `Bağlandı. Uygulama e-postaları ${next.email} adresinden gidecek.`
+              }}
+              onForget={async () => {
+                setSender(await api.forgetAdminMailSender())
+                return 'Uygulama göndericisi kaldırıldı.'
+              }}
+              forgetLabel="Göndericiyi kaldır"
+            />
+          ) : (
+            <p className="small muted" style={{ margin: 0 }}>
+              Göndericiyi yalnızca uygulama sahibi değiştirebilir.
+            </p>
+          ))}
+      </div>
+    </Card>
   )
 }

@@ -1,0 +1,3 @@
+# Kabuk betikleri Linux sunucuda çalışır: satır sonları her zaman LF kalır.
+*.sh text eol=lf
+Caddyfile text eol=lf

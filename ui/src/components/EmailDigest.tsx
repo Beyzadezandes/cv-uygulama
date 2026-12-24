@@ -84,7 +84,7 @@ export default function EmailDigest({ offline, defaultRecipient = '' }: { offlin
   const sendNow = () =>
     run(async () => {
       const result = await api.sendEmailDigestNow()
-      if (result.status === 'failed') setError(result.message)
+      if (result.status === 'failed' || result.status === 'queued') setError(result.message)
       else setMessage(result.message)
       await load()
     })
@@ -108,10 +108,9 @@ export default function EmailDigest({ offline, defaultRecipient = '' }: { offlin
         {error && <Alert kind="error">{error}</Alert>}
         {smtpWarning && (
           <Alert kind="warning">
-            E-posta sunucusu ayarlı değil (EMAIL_MODE={status?.email_mode}). Özetler gönderilmez,
-            yalnızca <span className="mono">data/outbox</span> klasörüne kaydedilir. Gerçek gönderim
-            için <span className="mono">.env</span> içinde SMTP ayarlarını yapıp uygulamayı yeniden
-            başlatın.
+            E-posta gönderici hesabı bağlı değil; özetler gönderilmez, yalnızca kaydedilir. Göndermek için{' '}
+            <strong>Hesabım › E-posta gönderimi</strong> bölümünden e-posta adresinizi ve uygulama parolanızı
+            girin.
           </Alert>
         )}
 

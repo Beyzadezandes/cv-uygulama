@@ -1,4 +1,4 @@
-# Kariyerizin'yi yayına alma (Render / Railway)
+# Kariyerizin'i yayına alma (Oracle Cloud / Render / Railway)
 
 Uygulama tek bir Docker imajı olarak çalışır. `Dockerfile` önce React arayüzünü derler, sonra
 FastAPI ile birlikte sunar. Veriler (SQLite, PDF'ler, outbox, yedekler, şifreleme anahtarı)
@@ -17,7 +17,7 @@ başlatmada veriler silinir.
 | `PUBLIC_URL` | Özel alan adı kullanıyorsanız `https://alanadiniz.com`. Boşsa platformun verdiği adres otomatik kullanılır |
 | `ALLOW_REGISTRATION` | `true` (herkes kaydolabilir) veya `false` |
 | `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY` | Dil modeli (docs/KILAVUZ.md › Dil modeli) |
-| `EMAIL_MODE=smtp`, `SMTP_*` | Günlük ilan özeti e-postası (isteğe bağlı) |
+| `EMAIL_MODE=smtp`, `SMTP_*` | E-posta gönderimi (isteğe bağlı; uygulama içinden de ayarlanır) |
 | `GOOGLE_CLIENT_ID/SECRET`, `LINKEDIN_CLIENT_ID/SECRET` | Google / LinkedIn ile giriş (isteğe bağlı). Sağlayıcıya `https://<adres>/auth/oauth/google/callback` (veya `/linkedin/callback`) geri dönüş adresini ekleyin |
 
 Yayında oturum çerezi yalnızca HTTPS üzerinden gönderilir (`Secure`). API yalnızca uygulamanın
@@ -25,8 +25,58 @@ kendi adresinden gelen isteklere yanıt verir. Platformun sağlık denetimi `/he
 kullanır; bu adres veri döndürmez. Uygulama konteynerde root olmayan bir kullanıcıyla çalışır,
 API belgeleri (`/docs`) yayında kapalıdır ve çok büyük istekler `413` ile reddedilir.
 
-**E-posta:** `EMAIL_MODE=smtp`, `SMTP_USER`, `SMTP_FROM` ve `SMTP_PASSWORD` (Gmail uygulama
-şifresi) girildikten sonra Yönetim Paneli › Bakım › **E-posta bağlantısını dene** ile doğrulayın.
+**E-posta:** En kolayı, yayına aldıktan sonra uygulama sahibi olarak **Yönetim Paneli › Uygulama
+e-posta göndericisi** kartında Gmail adresini ve uygulama şifresini girmektir (önce giriş denenir,
+parola şifreli saklanır). Kullanıcılar isterse **Hesabım › E-posta gönderimi**'nden kendi adresini
+bağlar. Platform panelinden `EMAIL_MODE=smtp` + `SMTP_*` girmek de hâlâ çalışır.
+
+## Oracle Cloud (ücretsiz, kendi alan adınızla)
+
+Oracle Cloud'un **Always Free** Ampere (ARM) sunucusu ücretsizdir ve kalıcı disklidir. Uygulama
+`deploy/oracle/` altındaki Docker Compose ile çalışır; önünde **Caddy** 80/443'ü dinler ve HTTPS
+sertifikasını (Let's Encrypt) kendiliğinden alıp yeniler.
+
+1. **Hesap:** https://www.oracle.com/cloud/free/ adresinden hesap açın (kimlik doğrulaması için
+   kart istenir; Always Free kaynaklar ücretlendirilmez). Ana bölge (home region) sonradan
+   değişmez; Frankfurt veya Amsterdam gibi yakın bir bölge seçin.
+2. **Sunucu:** *Compute › Instances › Create instance*
+   - Image: **Canonical Ubuntu 24.04** (veya 22.04)
+   - Shape: **Ampere › VM.Standard.A1.Flex** — 2 OCPU, 12 GB bellek (Always Free sınırı içinde)
+   - Networking: *Assign a public IPv4 address* açık
+   - SSH keys: bilgisayarınızdaki **genel** anahtarı (`.pub`) yükleyin. Özel anahtar
+     bilgisayarınızda kalır.
+   - Oluşunca sayfadaki **Public IP address** değerini not edin.
+3. **Ağ izinleri:** Sunucunun *Subnet › Security List › Add Ingress Rules* bölümüne kaynak
+   `0.0.0.0/0`, TCP, hedef port **80** ve **443** kuralları ekleyin (22 zaten açıktır).
+4. **Alan adı (Güzel Hosting › Alan Adlarım › DNS Yönetimi):**
+   - `@` (kariyerizin.com.tr) → **A** → sunucunun genel IP'si
+   - `www` → **A** → aynı IP (ya da `CNAME` → kariyerizin.com.tr)
+   Alan adı Güzel Hosting'in ad sunucularını kullanıyor olmalı. Değişikliğin yayılması birkaç
+   dakika ile birkaç saat sürebilir.
+5. **Kurulum:** Sunucuya bağlanın (`ssh ubuntu@<IP>`) ve çalıştırın:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/Beyzadezandes/cv-uygulama/main/deploy/oracle/kur.sh | bash
+   ```
+
+   Betik Docker'ı kurar, sunucunun güvenlik duvarında 80/443'ü açar, kodu `/opt/kariyerizin`
+   klasörüne indirir, `deploy/oracle/.env` dosyasını oluşturur (`APP_SECRET_KEY` rastgele) ve
+   uygulamayı başlatır.
+6. **Anahtarlar (isteğe bağlı):** `nano /opt/kariyerizin/deploy/oracle/.env` ile dil modeli
+   (`LLM_*`) ve Google/LinkedIn anahtarlarını girin, sonra betiği yeniden çalıştırın.
+   Google/LinkedIn'e `https://kariyerizin.com.tr/auth/oauth/<google|linkedin>/callback` dönüş
+   adreslerini ekleyin.
+7. **İlk yönetici:** Kurulum kodunu görmek için:
+
+   ```bash
+   cd /opt/kariyerizin/deploy/oracle && docker compose logs app | grep -i "KURULUM KODU"
+   ```
+
+   Sitede **Yönetici girişi › İlk yöneticiyi kurulum koduyla belirle** bölümüne girin. Ardından
+   **Yönetim Paneli › Uygulama e-posta göndericisi** kartından Gmail göndericisini bağlayın.
+
+**Güncelleme:** Kod GitHub'a gönderildikten sonra sunucuda `bash /opt/kariyerizin/deploy/oracle/kur.sh`.
+Veriler `kariyerizin-data` Docker biriminde kalır; güncelleme verileri silmez.
 
 ## Render
 

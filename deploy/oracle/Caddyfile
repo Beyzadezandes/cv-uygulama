@@ -1,0 +1,12 @@
+# HTTPS sertifikası (Let's Encrypt) Caddy tarafından kendiliğinden alınır ve yenilenir.
+# DOMAIN değeri deploy/oracle/.env dosyasından gelir (ör. kariyerizin.com.tr).
+
+{$DOMAIN} {
+	encode gzip zstd
+	reverse_proxy app:8000
+}
+
+# www ile gelenler ana adrese yönlendirilir.
+www.{$DOMAIN} {
+	redir https://{$DOMAIN}{uri} permanent
+}

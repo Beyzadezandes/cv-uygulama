@@ -1,4 +1,4 @@
-# Kariyerizin · E-posta (SMTP) ayarı
+﻿# Kariyerizin · E-posta (SMTP) ayarı
 #
 # Gmail adresinizi ve Gmail "uygulama parolası"nı sorar, .env dosyasına yazar ve
 # EMAIL_MODE=smtp yapar. Parola ekranda görünmez, başka hiçbir yere gönderilmez.

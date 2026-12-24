@@ -19,6 +19,7 @@ from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from typing import Callable, Dict, List, Optional, Tuple
 
+from jobmatch.automation import mail_sender
 from jobmatch.core.context import user_scope
 from jobmatch.core.config import BASE_DIR, Settings, get_settings
 from jobmatch.core.models import (
@@ -393,7 +394,7 @@ class DigestScheduler:
                     message="Gönderilecek yeni uygun ilan yok; e-posta gönderilmedi.",
                 )
             else:
-                settings = self.settings
+                settings, _source = mail_sender.effective(self.storage, self.settings)
                 message = build_message(
                     preview.subject,
                     preview.text,
@@ -421,8 +422,9 @@ class DigestScheduler:
                         message=(
                             f"{len(preview.items)} ilan {config.recipient} adresine gönderildi."
                             if status == "sent"
-                            else "SMTP ayarlı değil (EMAIL_MODE=outbox): e-posta gönderilmedi, "
-                            f"{outbox_path} dosyasına kaydedildi."
+                            else "E-posta gönderici hesabı ayarlı değil: e-posta gönderilmedi, "
+                            f"{outbox_path} dosyasına kaydedildi. Hesabım › E-posta gönderimi bölümünden "
+                            "hesabınızı bağlayın."
                         ),
                     )
                     if status == "sent":
@@ -451,7 +453,7 @@ class DigestScheduler:
         state = self._state()
         now_local = self.now_local(config)
         upcoming = next_slot(config, now_local, state.get("last_slot", "")) if config.enabled else None
-        settings = self.settings
+        settings, source = mail_sender.effective(self.storage, self.settings)
         try:
             pending = len(self.preview(config).items)
         except Exception:
@@ -460,7 +462,7 @@ class DigestScheduler:
             config=config,
             running=self.running,
             email_mode=settings.email_mode,
-            smtp_configured=bool(settings.email_mode == "smtp" and settings.smtp_host),
+            smtp_configured=source != "none",
             sender=settings.smtp_from or settings.smtp_user,
             timezone_label=self._tz_label(config),
             now_local=now_local.replace(microsecond=0).isoformat(),

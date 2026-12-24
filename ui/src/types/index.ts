@@ -906,3 +906,34 @@ export interface KpssCollectResponse {
   live: boolean
   collected_at: string
 }
+
+/** Uygulama içinden bağlanan e-posta gönderici hesabı; parola asla dönmez. */
+export interface MailSenderView {
+  configured: boolean
+  email: string
+  from_name: string
+  host: string
+  port: number
+  has_password: boolean
+}
+
+export interface MailSenderUpdate {
+  email: string
+  password: string
+  from_name: string
+  host: string
+  port: number
+}
+
+export interface MailSenderStatus {
+  own: MailSenderView
+  app_sender_available: boolean
+  /** own: kendi hesabı · app: uygulama göndericisi · none: gönderilmez (outbox) */
+  active: 'own' | 'app' | 'none'
+  active_address: string
+}
+
+export interface MailSenderCheck {
+  ok: boolean
+  message: string
+}

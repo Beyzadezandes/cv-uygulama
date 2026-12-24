@@ -287,7 +287,9 @@ CREATE INDEX IF NOT EXISTS idx_identities_user ON user_identities(user_id);
 USER_SCOPED_TABLES = ("base_cv", "job_analyses", "job_selections", "tailored_applications", "dispatch_logs")
 
 #: Kullanıcıya özel ayar anahtarları (``anahtar@kullanıcı`` olarak saklanır).
-USER_SCOPED_SETTINGS = frozenset({"email_digest", "email_digest_state", "imap", "imap_state", "kpss_profile"})
+USER_SCOPED_SETTINGS = frozenset(
+    {"email_digest", "email_digest_state", "imap", "imap_state", "kpss_profile", "smtp_sender"}
+)
 
 #: KPSS sayfasının topladığı ilanların `query` değeri. Bu ilanlar günlük düzende
 #: "incelenmeyi bekleyen" sayılmaz: KPSS sayfasını açmak otomatik çekimi durdurmaz.

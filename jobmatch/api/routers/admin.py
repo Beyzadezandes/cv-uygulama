@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from jobmatch.api.auth_deps import OWNER_ONLY, require_admin, require_owner
 from jobmatch.api.dependencies import get_settings, get_storage
+from jobmatch.automation import mail_sender
 from jobmatch.core import auth
 from jobmatch.core.config import BASE_DIR
 from jobmatch.core.context import user_scope
@@ -32,6 +33,8 @@ from jobmatch.core.models import (
     AdminMaintenanceResult,
     AdminOverview,
     AdminSetting,
+    MailSenderUpdate,
+    MailSenderView,
 )
 from jobmatch.core.storage import Storage
 
@@ -253,12 +256,52 @@ def backup(storage: Storage = Depends(get_storage)) -> AdminMaintenanceResult:
     return AdminMaintenanceResult(message=f"Yedek alındı: {target.name}", backup=item)
 
 
-@router.post("/smtp-test", response_model=AdminMaintenanceResult, summary="SMTP bağlantısını dener (e-posta göndermez)")
-def smtp_test() -> AdminMaintenanceResult:
-    from jobmatch.automation.dispatch import check_smtp
-
-    ok, message = check_smtp()
+@router.post("/smtp-test", response_model=AdminMaintenanceResult, summary="Uygulama göndericisini dener (e-posta göndermez)")
+def smtp_test(storage: Storage = Depends(get_storage)) -> AdminMaintenanceResult:
+    ok, message = mail_sender.test(storage, mail_sender.APP_KEY)
     return AdminMaintenanceResult(ok=ok, message=message)
+
+
+@router.get("/email-sender", response_model=MailSenderView, summary="Uygulama geneli e-posta göndericisi")
+def app_sender(storage: Storage = Depends(get_storage)) -> MailSenderView:
+    view = mail_sender.app_view(storage)
+    if not view.configured:
+        # Eski kurulum: .env içindeki SMTP ayarları hâlâ geçerli.
+        settings = get_settings()
+        if settings.email_mode == "smtp" and settings.smtp_host:
+            return MailSenderView(
+                configured=True,
+                email=settings.smtp_user,
+                host=settings.smtp_host,
+                port=settings.smtp_port,
+                has_password=bool(settings.smtp_password),
+                from_name=".env",
+            )
+    return view
+
+
+@router.put(
+    "/email-sender",
+    response_model=MailSenderView,
+    summary="Uygulama göndericisini kaydeder (önce giriş denenir)",
+    dependencies=[Depends(require_owner)],
+)
+def save_app_sender(payload: MailSenderUpdate, storage: Storage = Depends(get_storage)) -> MailSenderView:
+    try:
+        return mail_sender.save(storage, mail_sender.APP_KEY, payload)
+    except mail_sender.MailSenderError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.delete(
+    "/email-sender",
+    response_model=MailSenderView,
+    summary="Uygulama göndericisini kaldırır",
+    dependencies=[Depends(require_owner)],
+)
+def forget_app_sender(storage: Storage = Depends(get_storage)) -> MailSenderView:
+    mail_sender.forget(storage, mail_sender.APP_KEY)
+    return mail_sender.app_view(storage)
 
 
 @router.post("/vacuum", response_model=AdminMaintenanceResult, summary="Veritabanını sıkıştırır (VACUUM)")
