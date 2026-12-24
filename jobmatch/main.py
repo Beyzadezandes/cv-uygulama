@@ -289,7 +289,9 @@ def create_app() -> FastAPI:
     @app.get("/robots.txt", include_in_schema=False)
     def robots_txt() -> Any:
         base = _site_base()
-        lines = ["User-agent: *", "Allow: /$", "Allow: /assets/", "Disallow: /"]
+        lines = ["User-agent: *", "Allow: /$", "Allow: /assets/"]
+        lines += [f"Allow: /{name}" for name in ("favicon.ico", "favicon.png", "logo.png", "apple-touch-icon.png")]
+        lines.append("Disallow: /")
         if base:
             lines += ["", f"Sitemap: {base}/sitemap.xml"]
         return Response("\n".join(lines) + "\n", media_type="text/plain; charset=utf-8")

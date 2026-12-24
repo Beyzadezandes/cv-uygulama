@@ -22,6 +22,7 @@ def test_robots_allows_only_landing_page_and_points_to_sitemap(monkeypatch, tmp_
     assert res.status_code == 200
     assert res.headers["content-type"].startswith("text/plain")
     assert "Allow: /$" in res.text and "Disallow: /" in res.text
+    assert "Allow: /favicon.ico" in res.text and "Allow: /logo.png" in res.text
     assert "Sitemap: https://kariyerizin.example/sitemap.xml" in res.text
 
     sitemap = client.get("/sitemap.xml")
