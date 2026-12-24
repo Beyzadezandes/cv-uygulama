@@ -107,6 +107,23 @@ Veriler `kariyerizin-data` Docker biriminde kalır; güncelleme verileri silmez.
 - Kurulum koduyla ilk yönetici belirlendi; Yönetim Paneli › Güvenlik denetimleri yeşil.
 - Yönetim Paneli › Bakım › **Yedek al** ile ilk yedeği alın. Yedekler de `/data` diskindedir.
 
+## Google aramalarında görünme
+
+Uygulama arama motorları için `/robots.txt` ve `/sitemap.xml` sunar (`PUBLIC_URL` ayarlıysa).
+Yalnızca herkese açık giriş sayfası taranır; kullanıcı verileri ve API yolları taranmaz.
+Sayfa başlığı, açıklaması ve paylaşım önizlemesi (`og:*`) `ui/index.html` içindedir.
+
+Google'ın siteyi hızlı bulması için:
+
+1. [Google Search Console](https://search.google.com/search-console) › **Mülk ekle** › **Alan adı**
+   seçin ve alan adınızı yazın.
+2. Verilen `google-site-verification=…` metnini alan adı panelinizde (ör. Güzel Hosting ›
+   DNS Yönetimi) **TXT** kaydı olarak `@` adına ekleyin ve **Doğrula**'ya basın.
+3. **Site haritaları** bölümüne `sitemap.xml` yazıp gönderin; **URL denetimi**'nde ana sayfa için
+   **Dizine eklenmesini iste**'ye basın.
+
+Yeni bir sitenin aramalarda görünmesi birkaç gün sürebilir; sıralama Google'ın kararıdır.
+
 ## Yerelde (Docker ile) deneme
 
 ```bash

@@ -280,6 +280,33 @@ def create_app() -> FastAPI:
     def brand_touch_icon() -> Any:
         return _brand_file("apple-touch-icon.png")
 
+    # Arama motorları: yalnızca herkese açık giriş sayfası taranır; API yolları taranmaz.
+    def _site_base() -> str:
+        from jobmatch.core.config import public_url
+
+        return public_url().rstrip("/")
+
+    @app.get("/robots.txt", include_in_schema=False)
+    def robots_txt() -> Any:
+        base = _site_base()
+        lines = ["User-agent: *", "Allow: /$", "Allow: /assets/", "Disallow: /"]
+        if base:
+            lines += ["", f"Sitemap: {base}/sitemap.xml"]
+        return Response("\n".join(lines) + "\n", media_type="text/plain; charset=utf-8")
+
+    @app.get("/sitemap.xml", include_in_schema=False)
+    def sitemap_xml() -> Any:
+        base = _site_base()
+        if not base:
+            return Response(status_code=404)
+        body = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            f"  <url><loc>{base}/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>\n"
+            "</urlset>\n"
+        )
+        return Response(body, media_type="application/xml")
+
     return app
 
 
